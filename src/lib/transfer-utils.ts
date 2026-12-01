@@ -1,4 +1,8 @@
-import type { TransferItem, TransferStatus } from "@/types/database";
+import type {
+  TransferItem,
+  TransferStatus,
+  UnifiedDraftItem,
+} from "@/types/database";
 
 export interface DraftLineItem {
   tempId: string;
@@ -6,11 +10,20 @@ export interface DraftLineItem {
   product_descricao: string;
   qtd_solicitada: number;
   destination_store_id: string;
+  origin_store_id?: string;
 }
 
 export interface GroupedDestinationBatch {
   destination_store_id: string;
   items: DraftLineItem[];
+  totalSkus: number;
+  totalUnits: number;
+}
+
+export interface GroupedOriginDestinationBatch {
+  origin_store_id: string;
+  destination_store_id: string;
+  items: UnifiedDraftItem[];
   totalSkus: number;
   totalUnits: number;
 }
@@ -188,6 +201,59 @@ export function groupDraftLinesByDestination(
     totalSkus: items.length,
     totalUnits: items.reduce((sum, item) => sum + item.qtd_solicitada, 0),
   }));
+}
+
+export function groupMultiOriginDraftLines(
+  lines: UnifiedDraftItem[],
+  siglaByStoreId?: ReadonlyMap<string, string>
+): GroupedOriginDestinationBatch[] {
+  const map = new Map<string, UnifiedDraftItem[]>();
+
+  for (const line of lines) {
+    if (!line.origin_store_id) {
+      throw new Error(`Item ${line.product_codigo} está sem loja de origem.`);
+    }
+    if (!line.destination_store_id) {
+      throw new Error(`Item ${line.product_codigo} está sem loja de destino.`);
+    }
+    if (line.destination_store_id === line.origin_store_id) {
+      throw new Error(
+        `Item ${line.product_codigo}: a loja de destino não pode ser igual à loja de origem.`
+      );
+    }
+    if (!Number.isInteger(line.qtd_solicitada) || line.qtd_solicitada < 1) {
+      throw new Error(
+        `Item ${line.product_codigo}: quantidade deve ser um número inteiro maior ou igual a 1.`
+      );
+    }
+
+    const key = `${line.origin_store_id}__${line.destination_store_id}`;
+    const existing = map.get(key) ?? [];
+    existing.push(line);
+    map.set(key, existing);
+  }
+
+  const batches = Array.from(map.values()).map((items) => ({
+    origin_store_id: items[0].origin_store_id,
+    destination_store_id: items[0].destination_store_id,
+    items,
+    totalSkus: items.length,
+    totalUnits: items.reduce((sum, item) => sum + item.qtd_solicitada, 0),
+  }));
+
+  if (siglaByStoreId) {
+    batches.sort((a, b) => {
+      const oA = siglaByStoreId.get(a.origin_store_id) ?? "";
+      const oB = siglaByStoreId.get(b.origin_store_id) ?? "";
+      const cmpO = oA.localeCompare(oB, "pt-BR");
+      if (cmpO !== 0) return cmpO;
+      const dA = siglaByStoreId.get(a.destination_store_id) ?? "";
+      const dB = siglaByStoreId.get(b.destination_store_id) ?? "";
+      return dA.localeCompare(dB, "pt-BR");
+    });
+  }
+
+  return batches;
 }
 
 export function summarizeTransferItems(items: TransferItem[]): TransferSummary {

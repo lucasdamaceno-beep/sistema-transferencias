@@ -119,3 +119,23 @@ export interface TransferItemLog {
   changed_by_email: string;
   created_at: string;
 }
+
+export interface UnifiedDraftItem {
+  tempId: string;
+  origin_store_id: string;
+  destination_store_id: string;
+  product_codigo: string;
+  product_descricao: string;
+  qtd_solicitada: number;
+}
+
+export interface TransferDraft {
+  id: string;
+  order_date: string;
+  observacao_master: string;
+  items_json: UnifiedDraftItem[];
+  created_by: string | null;
+  created_by_email: string;
+  created_at: string;
+  updated_at: string;
+}

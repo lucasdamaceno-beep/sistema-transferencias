@@ -5,6 +5,7 @@ import {
   getEffectiveProduct,
   getStatusTimestampPatch,
   groupDraftLinesByDestination,
+  groupMultiOriginDraftLines,
   isItemSubstituted,
   sortDraftLines,
   STATUS_META,
@@ -224,6 +225,59 @@ describe("transfer-utils", () => {
       "IVA-6",
       "PAB-6",
     ]);
+  });
+
+  it("agrupa itens de multiplas lojas de origem simultaneamente por par origem->destino", () => {
+    const siglas = new Map([
+      ["s-ita", "ITA"],
+      ["s-sho", "SHO"],
+      ["s-iva", "IVA"],
+      ["s-cob", "COB"],
+    ]);
+
+    const batches = groupMultiOriginDraftLines(
+      [
+        {
+          tempId: "1",
+          origin_store_id: "s-sho",
+          destination_store_id: "s-cob",
+          product_codigo: "57759",
+          product_descricao: "PROD SHO",
+          qtd_solicitada: 2,
+        },
+        {
+          tempId: "2",
+          origin_store_id: "s-ita",
+          destination_store_id: "s-iva",
+          product_codigo: "94321",
+          product_descricao: "PROD ITA 1",
+          qtd_solicitada: 8,
+        },
+        {
+          tempId: "3",
+          origin_store_id: "s-ita",
+          destination_store_id: "s-iva",
+          product_codigo: "86754",
+          product_descricao: "PROD ITA 2",
+          qtd_solicitada: 4,
+        },
+      ],
+      siglas
+    );
+
+    expect(batches).toHaveLength(2);
+    expect(batches[0]).toMatchObject({
+      origin_store_id: "s-ita",
+      destination_store_id: "s-iva",
+      totalSkus: 2,
+      totalUnits: 12,
+    });
+    expect(batches[1]).toMatchObject({
+      origin_store_id: "s-sho",
+      destination_store_id: "s-cob",
+      totalSkus: 1,
+      totalUnits: 2,
+    });
   });
 
   it("formata numero do romaneio e data brasileira", () => {

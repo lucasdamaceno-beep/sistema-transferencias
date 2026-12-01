@@ -6,28 +6,34 @@ import {
   AlertTriangle,
   ArrowRight,
   Calendar,
+  CheckSquare,
+  FileEdit,
   Filter,
   Loader2,
   Package,
   PlusCircle,
   Printer,
   RefreshCw,
+  Square,
+  Trash2,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/components/AuthProvider";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   formatDateBR,
+  formatDateTimeBR,
   formatTransferNumber,
   STATUS_META,
   STATUS_ORDER,
   summarizeTransferItems,
 } from "@/lib/transfer-utils";
-import type { Transfer, TransferStatus } from "@/types/database";
+import type { Transfer, TransferDraft, TransferStatus } from "@/types/database";
 
 export default function DashboardPage() {
   const { profile, stores, isMaster } = useAuth();
   const [transfers, setTransfers] = useState<Transfer[]>([]);
+  const [drafts, setDrafts] = useState<TransferDraft[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -38,37 +44,65 @@ export default function DashboardPage() {
   const [onlyChanges, setOnlyChanges] = useState(false);
   const [showFiltersMobile, setShowFiltersMobile] = useState(false);
 
-  const fetchTransfers = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    else setRefreshing(true);
+  // Seleção múltipla para exclusão em lote (Master)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState(false);
 
-    try {
-      const supabase = createClient();
-      const { data, error } = await supabase
-        .from("transfers")
-        .select(
+  const siglaByStoreId = useMemo(
+    () => new Map(stores.map((s) => [s.id, s.sigla])),
+    [stores]
+  );
+
+  const fetchData = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      else setRefreshing(true);
+
+      try {
+        const supabase = createClient();
+        const transfersPromise = supabase
+          .from("transfers")
+          .select(
+            `
+            *,
+            origin_store:stores!transfers_origin_store_id_fkey(*),
+            destination_store:stores!transfers_destination_store_id_fkey(*),
+            items:transfer_items(*)
           `
-          *,
-          origin_store:stores!transfers_origin_store_id_fkey(*),
-          destination_store:stores!transfers_destination_store_id_fkey(*),
-          items:transfer_items(*)
-        `
-        )
-        .order("order_date", { ascending: false })
-        .order("numero", { ascending: false })
-        .limit(200);
+          )
+          .order("order_date", { ascending: false })
+          .order("numero", { ascending: false })
+          .limit(200);
 
-      if (!error && data) {
-        setTransfers(data as Transfer[]);
+        const draftsPromise = isMaster
+          ? supabase
+              .from("transfer_drafts")
+              .select("*")
+              .order("updated_at", { ascending: false })
+              .limit(20)
+          : Promise.resolve({ data: null, error: null });
+
+        const [transfersRes, draftsRes] = await Promise.all([
+          transfersPromise,
+          draftsPromise,
+        ]);
+
+        if (!transfersRes.error && transfersRes.data) {
+          setTransfers(transfersRes.data as Transfer[]);
+        }
+        if (!draftsRes.error && draftsRes.data) {
+          setDrafts(draftsRes.data as TransferDraft[]);
+        }
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
       }
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+    },
+    [isMaster]
+  );
 
   useEffect(() => {
-    void fetchTransfers();
+    void fetchData();
 
     const supabase = createClient();
     const channel = supabase
@@ -77,14 +111,14 @@ export default function DashboardPage() {
         "postgres_changes",
         { event: "*", schema: "public", table: "transfers" },
         () => {
-          void fetchTransfers(true);
+          void fetchData(true);
         }
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "transfer_items" },
         () => {
-          void fetchTransfers(true);
+          void fetchData(true);
         }
       )
       .subscribe();
@@ -92,7 +126,7 @@ export default function DashboardPage() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [fetchTransfers]);
+  }, [fetchData]);
 
   const filteredTransfers = useMemo(() => {
     return transfers.filter((t) => {
@@ -132,6 +166,97 @@ export default function DashboardPage() {
     return params.toString();
   }, [dateFilter, originFilter, isMaster, profile?.store_id, statusFilter]);
 
+  function toggleSelect(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  const allFilteredSelected =
+    filteredTransfers.length > 0 &&
+    filteredTransfers.every((t) => selectedIds.has(t.id));
+
+  function toggleSelectAllFiltered() {
+    if (allFilteredSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filteredTransfers.map((t) => t.id)));
+    }
+  }
+
+  async function handleDeleteSingle(t: Transfer) {
+    if (!isMaster) return;
+    const ok = window.confirm(
+      `Excluir definitivamente a transferência #${formatTransferNumber(
+        t.numero
+      )} (${t.origin_store?.sigla ?? "?"} → ${
+        t.destination_store?.sigla ?? "?"
+      })?`
+    );
+    if (!ok) return;
+
+    setDeleting(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from("transfers")
+        .delete()
+        .eq("id", t.id);
+      if (!error) {
+        setTransfers((prev) => prev.filter((item) => item.id !== t.id));
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(t.id);
+          return next;
+        });
+      }
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  async function handleDeleteSelected() {
+    if (!isMaster || selectedIds.size === 0) return;
+    const ids = Array.from(selectedIds);
+    const ok = window.confirm(
+      `Excluir definitivamente ${ids.length} transferência(s) selecionada(s)? Esta ação não pode ser desfeita.`
+    );
+    if (!ok) return;
+
+    setDeleting(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.from("transfers").delete().in("id", ids);
+      if (!error) {
+        const deletedSet = new Set(ids);
+        setTransfers((prev) => prev.filter((t) => !deletedSet.has(t.id)));
+        setSelectedIds(new Set());
+      }
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  async function handleDeleteDraft(draft: TransferDraft) {
+    if (!isMaster) return;
+    const ok = window.confirm(
+      `Excluir o rascunho completo de ${formatDateBR(draft.order_date)}?`
+    );
+    if (!ok) return;
+
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("transfer_drafts")
+      .delete()
+      .eq("id", draft.id);
+    if (!error) {
+      setDrafts((prev) => prev.filter((d) => d.id !== draft.id));
+    }
+  }
+
   return (
     <div className="space-y-4 sm:space-y-6">
       {/* Header */}
@@ -152,7 +277,7 @@ export default function DashboardPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => void fetchTransfers(true)}
+            onClick={() => void fetchData(true)}
             disabled={refreshing}
             className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 active:scale-[0.98] sm:text-sm"
           >
@@ -184,7 +309,90 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Cards de Status (clicáveis como filtro rápido) */}
+      {/* Seção de Rascunhos Unificados (Somente Master) */}
+      {isMaster && drafts.length > 0 && (
+        <section className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 shadow-xs">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <FileEdit className="h-4 w-4 text-amber-700" />
+              <h2 className="text-sm font-bold text-amber-950">
+                Rascunhos Completos em Andamento ({drafts.length})
+              </h2>
+            </div>
+            <span className="text-[11px] font-medium text-amber-800">
+              Apenas o Master visualiza até clicar em Enviar para Lojas
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            {drafts.map((draft) => {
+              const items = Array.isArray(draft.items_json)
+                ? draft.items_json
+                : [];
+              const originSiglas = Array.from(
+                new Set(
+                  items
+                    .map((i) => siglaByStoreId.get(i.origin_store_id))
+                    .filter(Boolean)
+                )
+              );
+              const totalUnits = items.reduce(
+                (acc, i) => acc + (i.qtd_solicitada || 0),
+                0
+              );
+
+              return (
+                <div
+                  key={draft.id}
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-amber-200 bg-white p-3.5 sm:flex-row sm:items-center"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-md bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-900">
+                        Pedido {formatDateBR(draft.order_date)}
+                      </span>
+                      <span className="text-xs font-semibold text-slate-700">
+                        {items.length} itens • {totalUnits} un.
+                      </span>
+                    </div>
+                    <p className="truncate text-xs text-slate-600">
+                      Origens:{" "}
+                      <strong>
+                        {originSiglas.length > 0
+                          ? originSiglas.join(", ")
+                          : "—"}
+                      </strong>
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      Atualizado em {formatDateTimeBR(draft.updated_at)}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Link
+                      href={`/nova-transferencia?draft=${draft.id}`}
+                      className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 sm:flex-none"
+                    >
+                      <FileEdit className="h-3.5 w-3.5" />
+                      Continuar Editando
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteDraft(draft)}
+                      title="Excluir rascunho"
+                      className="inline-flex h-9 items-center justify-center rounded-lg border border-red-200 bg-white px-2.5 text-red-600 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Cards de Status */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
         {STATUS_ORDER.map((statusKey) => {
           const meta = STATUS_META[statusKey];
@@ -362,7 +570,7 @@ export default function DashboardPage() {
               className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
             >
               <option value="">Todos os status</option>
-              {isMaster && <option value="rascunho">Rascunho</option>}
+              {isMaster && <option value="rascunho">Rascunho (antigo)</option>}
               {STATUS_ORDER.map((s) => (
                 <option key={s} value={s}>
                   {STATUS_META[s].label}
@@ -388,6 +596,37 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* Barra de Exclusão em Lote (quando Master selecionou itens) */}
+      {isMaster && selectedIds.size > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3">
+          <span className="text-xs font-bold text-red-900 sm:text-sm">
+            {selectedIds.size} transferência(s) selecionada(s)
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              className="h-9 rounded-lg border border-red-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Limpar seleção
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => void handleDeleteSelected()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-red-600 px-3.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+            >
+              {deleting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="h-3.5 w-3.5" />
+              )}
+              Excluir selecionadas ({selectedIds.size})
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Lista de Transferências */}
       {loading ? (
@@ -422,17 +661,34 @@ export default function DashboardPage() {
           <div className="grid grid-cols-1 gap-3 lg:hidden">
             {filteredTransfers.map((t) => {
               const summary = summarizeTransferItems(t.items ?? []);
+              const isSelected = selectedIds.has(t.id);
               return (
                 <div
                   key={t.id}
                   className={`rounded-2xl border bg-white p-4 shadow-xs ${
-                    t.has_store_changes
+                    isSelected
+                      ? "border-red-300 ring-1 ring-red-100"
+                      : t.has_store_changes
                       ? "border-orange-300 ring-1 ring-orange-100"
                       : "border-slate-200"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2">
+                      {isMaster && (
+                        <button
+                          type="button"
+                          onClick={() => toggleSelect(t.id)}
+                          aria-label="Selecionar transferência"
+                          className="text-slate-500"
+                        >
+                          {isSelected ? (
+                            <CheckSquare className="h-5 w-5 text-red-600" />
+                          ) : (
+                            <Square className="h-5 w-5" />
+                          )}
+                        </button>
+                      )}
                       <span className="rounded-lg bg-slate-100 px-2 py-1 font-mono text-xs font-bold text-slate-800">
                         #{formatTransferNumber(t.numero)}
                       </span>
@@ -490,20 +746,31 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  <div className="mt-3 grid grid-cols-2 gap-2">
+                  <div className="mt-3 flex items-center gap-2">
                     <Link
                       href={`/transferencias/${t.id}`}
-                      className="flex h-11 items-center justify-center rounded-xl bg-slate-900 text-xs font-semibold text-white active:scale-[0.98]"
+                      className="flex h-11 flex-1 items-center justify-center rounded-xl bg-slate-900 text-xs font-semibold text-white active:scale-[0.98]"
                     >
                       {isMaster ? "Ver Detalhes" : "Abrir / Separar"}
                     </Link>
                     <Link
                       href={`/transferencias/${t.id}/imprimir`}
-                      className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 active:scale-[0.98]"
+                      className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 active:scale-[0.98]"
                     >
                       <Printer className="h-4 w-4" />
-                      Romaneio 80mm
+                      80mm
                     </Link>
+                    {isMaster && (
+                      <button
+                        type="button"
+                        disabled={deleting}
+                        onClick={() => void handleDeleteSingle(t)}
+                        aria-label="Excluir transferência"
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-red-200 bg-white text-red-600 active:bg-red-50"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -515,6 +782,22 @@ export default function DashboardPage() {
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  {isMaster && (
+                    <th className="w-10 px-4 py-3 text-center">
+                      <button
+                        type="button"
+                        onClick={toggleSelectAllFiltered}
+                        title="Selecionar todas"
+                        className="inline-flex items-center justify-center text-slate-500 hover:text-slate-900"
+                      >
+                        {allFilteredSelected ? (
+                          <CheckSquare className="h-4 w-4 text-red-600" />
+                        ) : (
+                          <Square className="h-4 w-4" />
+                        )}
+                      </button>
+                    </th>
+                  )}
                   <th className="px-4 py-3">Nº</th>
                   <th className="px-4 py-3">Origem → Destino</th>
                   <th className="px-4 py-3">Data</th>
@@ -527,13 +810,34 @@ export default function DashboardPage() {
               <tbody className="divide-y divide-slate-100">
                 {filteredTransfers.map((t) => {
                   const summary = summarizeTransferItems(t.items ?? []);
+                  const isSelected = selectedIds.has(t.id);
                   return (
                     <tr
                       key={t.id}
                       className={`transition hover:bg-slate-50/80 ${
-                        t.has_store_changes ? "bg-orange-50/30" : ""
+                        isSelected
+                          ? "bg-red-50/40"
+                          : t.has_store_changes
+                          ? "bg-orange-50/30"
+                          : ""
                       }`}
                     >
+                      {isMaster && (
+                        <td className="px-4 py-3.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() => toggleSelect(t.id)}
+                            aria-label={`Selecionar #${formatTransferNumber(t.numero)}`}
+                            className="inline-flex items-center justify-center text-slate-400 hover:text-slate-800"
+                          >
+                            {isSelected ? (
+                              <CheckSquare className="h-4 w-4 text-red-600" />
+                            ) : (
+                              <Square className="h-4 w-4" />
+                            )}
+                          </button>
+                        </td>
+                      )}
                       <td className="px-4 py-3.5 font-mono text-xs font-bold text-slate-700">
                         #{formatTransferNumber(t.numero)}
                       </td>
@@ -594,6 +898,17 @@ export default function DashboardPage() {
                             <Printer className="h-3.5 w-3.5" />
                             80mm
                           </Link>
+                          {isMaster && (
+                            <button
+                              type="button"
+                              disabled={deleting}
+                              onClick={() => void handleDeleteSingle(t)}
+                              title="Excluir transferência"
+                              className="inline-flex h-9 items-center justify-center rounded-lg border border-red-200 bg-white px-2.5 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

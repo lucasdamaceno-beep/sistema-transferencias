@@ -164,7 +164,45 @@ export default function TransferDetailPage() {
         edit.substituted_product_codigo &&
           edit.substituted_product_codigo !== item.product_codigo
       );
-      const isChanged =
+      const userModifiedLocally =
+        edit.qtd_enviada !== item.qtd_enviada ||
+        edit.removido !== item.removido ||
+        (edit.substituted_product_codigo ?? null) !==
+          (item.substituted_product_codigo ?? null);
+
+      if (isMaster) {
+        // Quando o Master edita, atualiza o pedido oficial sem marcar "Alterado pela loja"
+        return {
+          ...item,
+          product_codigo:
+            userModifiedLocally && isSub && edit.substituted_product_codigo
+              ? edit.substituted_product_codigo
+              : item.product_codigo,
+          product_descricao:
+            userModifiedLocally && isSub && edit.substituted_product_descricao
+              ? edit.substituted_product_descricao
+              : item.product_descricao,
+          substituted_product_codigo: userModifiedLocally
+            ? null
+            : item.substituted_product_codigo,
+          substituted_product_descricao: userModifiedLocally
+            ? null
+            : item.substituted_product_descricao,
+          qtd_solicitada:
+            userModifiedLocally && !edit.removido && edit.qtd_enviada >= 1
+              ? edit.qtd_enviada
+              : item.qtd_solicitada,
+          qtd_enviada: edit.removido ? 0 : edit.qtd_enviada,
+          removido: edit.removido,
+          conferido: edit.conferido,
+          observacao_loja: edit.observacao_loja,
+          alterado_pela_loja: userModifiedLocally
+            ? false
+            : item.alterado_pela_loja,
+        };
+      }
+
+      const isChangedByStore =
         edit.removido || isSub || edit.qtd_enviada !== item.qtd_solicitada;
       return {
         ...item,
@@ -174,10 +212,10 @@ export default function TransferDetailPage() {
         observacao_loja: edit.observacao_loja,
         substituted_product_codigo: edit.substituted_product_codigo,
         substituted_product_descricao: edit.substituted_product_descricao,
-        alterado_pela_loja: isChanged,
+        alterado_pela_loja: isChangedByStore,
       };
     });
-  }, [items, edits]);
+  }, [items, edits, isMaster]);
 
   const summary = useMemo(
     () => summarizeTransferItems(mergedItems),
@@ -240,6 +278,84 @@ export default function TransferDetailPage() {
           edit.substituted_product_codigo &&
             edit.substituted_product_codigo !== original.product_codigo
         );
+        const novaQtd = edit.removido ? 0 : edit.qtd_enviada;
+
+        if (isMaster) {
+          // Edição do Master atualiza o pedido oficial e NUNCA marca como "Alterado pela loja"
+          const masterItemPatch: Record<string, unknown> = {
+            qtd_enviada: novaQtd,
+            removido: edit.removido || novaQtd === 0,
+            conferido: edit.conferido,
+            observacao_loja: edit.observacao_loja.trim(),
+            alterado_pela_loja: false,
+          };
+
+          if (novaQtd >= 1) {
+            masterItemPatch.qtd_solicitada = novaQtd;
+          }
+          if (subChanged && isSubNow && edit.substituted_product_codigo) {
+            masterItemPatch.product_codigo = edit.substituted_product_codigo;
+            masterItemPatch.product_descricao =
+              edit.substituted_product_descricao ?? original.product_descricao;
+            masterItemPatch.substituted_product_codigo = null;
+            masterItemPatch.substituted_product_descricao = null;
+          } else if (subChanged && !isSubNow) {
+            masterItemPatch.substituted_product_codigo = null;
+            masterItemPatch.substituted_product_descricao = null;
+          }
+
+          const { error: itemErr } = await supabase
+            .from("transfer_items")
+            .update(masterItemPatch)
+            .eq("id", original.id);
+
+          if (itemErr) throw new Error(itemErr.message);
+
+          if (subChanged && isSubNow) {
+            logsToInsert.push({
+              transfer_id: transfer.id,
+              transfer_item_id: original.id,
+              product_codigo: original.product_codigo,
+              product_descricao: original.product_descricao,
+              qtd_anterior: original.qtd_enviada,
+              qtd_nova: novaQtd,
+              acao: "substituiu_produto",
+              observacao: `[Master] Trocado para ${edit.substituted_product_codigo} — ${edit.substituted_product_descricao}${
+                edit.observacao_loja.trim()
+                  ? ` (${edit.observacao_loja.trim()})`
+                  : ""
+              }`,
+              changed_by: profile?.id ?? null,
+              changed_by_email: profile?.email ?? "",
+            });
+          } else if (qtyChanged || removedChanged) {
+            const acao =
+              novaQtd === 0
+                ? "zerou_item"
+                : original.qtd_enviada === 0 && novaQtd > 0
+                ? "restaurou_item"
+                : "alterou_qtd";
+            logsToInsert.push({
+              transfer_id: transfer.id,
+              transfer_item_id: original.id,
+              product_codigo: original.product_codigo,
+              product_descricao: original.product_descricao,
+              qtd_anterior: original.qtd_enviada,
+              qtd_nova: novaQtd,
+              acao,
+              observacao: `[Master]${
+                edit.observacao_loja.trim()
+                  ? ` ${edit.observacao_loja.trim()}`
+                  : " Pedido ajustado pelo Master"
+              }`,
+              changed_by: profile?.id ?? null,
+              changed_by_email: profile?.email ?? "",
+            });
+          }
+          continue;
+        }
+
+        // Edição feita pela Loja Origem
         const differsFromMaster =
           edit.removido ||
           isSubNow ||
@@ -248,8 +364,8 @@ export default function TransferDetailPage() {
         const { error: itemErr } = await supabase
           .from("transfer_items")
           .update({
-            qtd_enviada: edit.removido ? 0 : edit.qtd_enviada,
-            removido: edit.removido || edit.qtd_enviada === 0,
+            qtd_enviada: novaQtd,
+            removido: edit.removido || novaQtd === 0,
             conferido: edit.conferido,
             observacao_loja: edit.observacao_loja.trim(),
             substituted_product_codigo: isSubNow
@@ -265,7 +381,6 @@ export default function TransferDetailPage() {
         if (itemErr) throw new Error(itemErr.message);
 
         if (subChanged) {
-          const novaQtd = edit.removido ? 0 : edit.qtd_enviada;
           if (isSubNow) {
             logsToInsert.push({
               transfer_id: transfer.id,
@@ -300,7 +415,6 @@ export default function TransferDetailPage() {
         }
 
         if (qtyChanged || removedChanged) {
-          const novaQtd = edit.removido ? 0 : edit.qtd_enviada;
           const acao =
             novaQtd === 0
               ? "zerou_item"
@@ -332,6 +446,11 @@ export default function TransferDetailPage() {
         if (logErr) throw new Error(logErr.message);
       }
 
+      // Recalcula se ainda existe algum item efetivamente marcado como alterado pela loja
+      const anyStoreChangeRemaining = mergedItems.some(
+        (m) => m.alterado_pela_loja
+      );
+
       // Se a loja editou/conferiu e o status ainda era "criado", avança automaticamente para "separando"
       const shouldAutoStart = !isMaster && transfer.status === "criado";
       const nextStatus: TransferStatus = shouldAutoStart
@@ -340,7 +459,7 @@ export default function TransferDetailPage() {
 
       const transferPatch: Record<string, unknown> = {
         pedido_erp: pedidoErp.trim(),
-        has_store_changes: summary.hasStoreChanges,
+        has_store_changes: anyStoreChangeRemaining,
         status: nextStatus,
         ...(shouldAutoStart ? getStatusTimestampPatch("separando") : {}),
       };
@@ -355,7 +474,9 @@ export default function TransferDetailPage() {
       await loadTransfer();
       setMessage({
         type: "success",
-        text: "Alterações salvas e sincronizadas com o Master!",
+        text: isMaster
+          ? "Pedido atualizado pelo Master com sucesso!"
+          : "Alterações salvas e sincronizadas com o Master!",
       });
     } catch (err) {
       setMessage({
@@ -496,7 +617,11 @@ export default function TransferDetailPage() {
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <StatusBadge
               status={transfer.status}
-              hasStoreChanges={summary.hasStoreChanges}
+              hasStoreChanges={
+                isMaster
+                  ? mergedItems.some((m) => m.alterado_pela_loja)
+                  : summary.hasStoreChanges
+              }
             />
             <span className="text-xs font-medium text-slate-500">
               Pedido em {formatDateBR(transfer.order_date)}
@@ -1063,13 +1188,23 @@ export default function TransferDetailPage() {
                         {effective.isSubstituted && (
                           <span className="inline-flex items-center gap-1 rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold text-purple-800">
                             <Repeat2 className="h-3 w-3" />
-                            Substituído pela loja
+                            {isMaster &&
+                            (edit.substituted_product_codigo ?? null) !==
+                              (item.substituted_product_codigo ?? null)
+                              ? "Substituição Master (não salva)"
+                              : "Substituído pela loja"}
                           </span>
                         )}
                         {isQtyDiff && (
                           <span className="inline-flex items-center gap-1 rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold text-orange-800">
                             <AlertTriangle className="h-3 w-3" />
-                            {isZero
+                            {isMaster &&
+                            (edit.qtd_enviada !== item.qtd_enviada ||
+                              edit.removido !== item.removido)
+                              ? isZero
+                                ? "Removido pelo Master (não salvo)"
+                                : `Ajuste Master (${delta > 0 ? "+" : ""}${delta})`
+                              : isZero
                               ? "Zerado pela loja"
                               : `Alterado (${delta > 0 ? "+" : ""}${delta})`}
                           </span>

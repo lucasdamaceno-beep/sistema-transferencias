@@ -138,6 +138,21 @@ CREATE TABLE IF NOT EXISTS public.transfer_item_logs (
 CREATE INDEX IF NOT EXISTS idx_transfer_item_logs_transfer
   ON public.transfer_item_logs (transfer_id, created_at DESC);
 
+-- 9. Rascunhos Unificados (Master monta todas as lojas/abas juntas antes de enviar)
+CREATE TABLE IF NOT EXISTS public.transfer_drafts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_date DATE NOT NULL,
+  observacao_master TEXT DEFAULT '',
+  items_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_by_email TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_transfer_drafts_updated
+  ON public.transfer_drafts (updated_at DESC);
+
 -- ============================================================================
 -- FUNÇÕES AUXILIARES & TRIGGERS
 -- ============================================================================
@@ -170,6 +185,11 @@ CREATE TRIGGER trg_transfers_updated_at
 DROP TRIGGER IF EXISTS trg_transfer_items_updated_at ON public.transfer_items;
 CREATE TRIGGER trg_transfer_items_updated_at
   BEFORE UPDATE ON public.transfer_items
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_transfer_drafts_updated_at ON public.transfer_drafts;
+CREATE TRIGGER trg_transfer_drafts_updated_at
+  BEFORE UPDATE ON public.transfer_drafts
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 -- Helper SECURITY DEFINER para checar papel sem recursão em RLS
@@ -260,6 +280,14 @@ ALTER TABLE public.product_imports ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.transfers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.transfer_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.transfer_item_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.transfer_drafts ENABLE ROW LEVEL SECURITY;
+
+-- TRANSFER DRAFTS (somente Master)
+DROP POLICY IF EXISTS "transfer_drafts_master_only" ON public.transfer_drafts;
+CREATE POLICY "transfer_drafts_master_only" ON public.transfer_drafts
+  FOR ALL TO authenticated
+  USING (public.is_master())
+  WITH CHECK (public.is_master());
 
 -- STORES
 DROP POLICY IF EXISTS "stores_select_authenticated" ON public.stores;

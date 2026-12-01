@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -9,33 +9,38 @@ import {
   ArrowRight,
   ArrowUpDown,
   CheckCircle2,
+  FileEdit,
   Loader2,
   Plus,
+  Save,
   Search,
   Send,
-  Save,
   Trash2,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/components/AuthProvider";
 import {
   getTodayIsoLocal,
-  groupDraftLinesByDestination,
+  groupMultiOriginDraftLines,
   sortDraftLines,
-  type DraftLineItem,
   type DraftSortMode,
 } from "@/lib/transfer-utils";
-import type { Product } from "@/types/database";
+import type { Product, TransferDraft, UnifiedDraftItem } from "@/types/database";
 
-export default function NovaTransferenciaPage() {
+function NovaTransferenciaContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const draftParamId = searchParams.get("draft");
   const { profile, stores, isMaster } = useAuth();
 
-  const [originStoreId, setOriginStoreId] = useState("");
+  const [draftId, setDraftId] = useState<string | null>(draftParamId);
+  const [loadingDraft, setLoadingDraft] = useState(Boolean(draftParamId));
+
+  const [activeOriginId, setActiveOriginId] = useState("");
   const [orderDate, setOrderDate] = useState(getTodayIsoLocal());
   const [observacaoMaster, setObservacaoMaster] = useState("");
 
-  // Linha em digitação
+  // Linha em digitação na aba ativa
   const [codigoInput, setCodigoInput] = useState("");
   const [descricaoInput, setDescricaoInput] = useState("");
   const [qtdInput, setQtdInput] = useState("1");
@@ -49,10 +54,12 @@ export default function NovaTransferenciaPage() {
   const [suggestions, setSuggestions] = useState<Product[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
 
-  // Lista de itens lançados
-  const [lines, setLines] = useState<DraftLineItem[]>([]);
+  // Lista unificada de itens de TODAS as lojas (abas)
+  const [allLines, setAllLines] = useState<UnifiedDraftItem[]>([]);
   const [sortMode, setSortMode] = useState<DraftSortMode>("qty_desc_dest_asc");
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const codeRef = useRef<HTMLInputElement>(null);
@@ -63,23 +70,83 @@ export default function NovaTransferenciaPage() {
     [stores]
   );
 
-  const destinationOptions = useMemo(
-    () => activeStores.filter((s) => s.id !== originStoreId),
-    [activeStores, originStoreId]
+  const storeById = useMemo(
+    () => new Map(stores.map((s) => [s.id, s])),
+    [stores]
   );
 
-  useEffect(() => {
-    if (!originStoreId && activeStores.length > 0) {
-      const ita = activeStores.find((s) => s.sigla === "ITA");
-      setOriginStoreId(ita?.id ?? activeStores[0].id);
-    }
-  }, [activeStores, originStoreId]);
+  const siglaByStoreId = useMemo(
+    () => new Map(stores.map((s) => [s.id, s.sigla])),
+    [stores]
+  );
 
+  const destinationOptions = useMemo(
+    () => activeStores.filter((s) => s.id !== activeOriginId),
+    [activeStores, activeOriginId]
+  );
+
+  // Define aba inicial (ITA ou primeira loja)
   useEffect(() => {
-    if (destStoreId && destStoreId === originStoreId) {
+    if (!activeOriginId && activeStores.length > 0) {
+      const ita = activeStores.find((s) => s.sigla === "ITA");
+      setActiveOriginId(ita?.id ?? activeStores[0].id);
+    }
+  }, [activeStores, activeOriginId]);
+
+  // Carrega rascunho unificado se veio via ?draft=<id>
+  useEffect(() => {
+    if (!draftParamId) {
+      setLoadingDraft(false);
+      return;
+    }
+
+    let cancelled = false;
+    async function loadExistingDraft() {
+      setLoadingDraft(true);
+      try {
+        const supabase = createClient();
+        const { data, error: fetchErr } = await supabase
+          .from("transfer_drafts")
+          .select("*")
+          .eq("id", draftParamId)
+          .maybeSingle();
+
+        if (cancelled) return;
+        if (fetchErr || !data) {
+          setError("Rascunho não encontrado ou já foi enviado.");
+          return;
+        }
+
+        const draft = data as TransferDraft;
+        setDraftId(draft.id);
+        setOrderDate(draft.order_date || getTodayIsoLocal());
+        setObservacaoMaster(draft.observacao_master ?? "");
+
+        const loadedItems = Array.isArray(draft.items_json)
+          ? (draft.items_json as UnifiedDraftItem[])
+          : [];
+        setAllLines(loadedItems);
+
+        if (loadedItems.length > 0 && loadedItems[0].origin_store_id) {
+          setActiveOriginId(loadedItems[0].origin_store_id);
+        }
+      } finally {
+        if (!cancelled) setLoadingDraft(false);
+      }
+    }
+
+    void loadExistingDraft();
+    return () => {
+      cancelled = true;
+    };
+  }, [draftParamId]);
+
+  // Se o destino selecionado ficou igual à aba de origem atual, limpa
+  useEffect(() => {
+    if (destStoreId && destStoreId === activeOriginId) {
       setDestStoreId("");
     }
-  }, [originStoreId, destStoreId]);
+  }, [activeOriginId, destStoreId]);
 
   // Lookup automático ao digitar código ou nome do produto
   useEffect(() => {
@@ -97,7 +164,6 @@ export default function NovaTransferenciaPage() {
       try {
         const supabase = createClient();
 
-        // 1. Busca exata por código primeiro
         const { data: exact } = await supabase
           .from("products")
           .select("codigo, descricao, emb, ncm")
@@ -114,7 +180,6 @@ export default function NovaTransferenciaPage() {
           return;
         }
 
-        // 2. Se não for exato, sugere por prefixo de código ou texto na descrição
         const isNumeric = /^\d+$/.test(query);
         const searchQuery = isNumeric
           ? supabase
@@ -162,13 +227,14 @@ export default function NovaTransferenciaPage() {
   function handleAddLine(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setSuccessMsg(null);
 
     const codigo = codigoInput.trim();
     const descricao = descricaoInput.trim();
     const qtd = Number.parseInt(qtdInput, 10);
 
-    if (!originStoreId) {
-      setError("Selecione a Loja Origem.");
+    if (!activeOriginId) {
+      setError("Selecione uma aba de Loja Origem.");
       return;
     }
     if (!codigo) {
@@ -192,15 +258,15 @@ export default function NovaTransferenciaPage() {
       setError("Selecione a Loja de Destino (PARA).");
       return;
     }
-    if (destStoreId === originStoreId) {
+    if (destStoreId === activeOriginId) {
       setError("A loja de destino deve ser diferente da loja de origem.");
       return;
     }
 
-    // Se já existe mesmo código + mesmo destino na grade, soma a quantidade automaticamente
-    setLines((prev) => {
+    setAllLines((prev) => {
       const existingIdx = prev.findIndex(
         (item) =>
+          item.origin_store_id === activeOriginId &&
           item.product_codigo === codigo &&
           item.destination_store_id === destStoreId
       );
@@ -216,10 +282,11 @@ export default function NovaTransferenciaPage() {
         ...prev,
         {
           tempId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          origin_store_id: activeOriginId,
+          destination_store_id: destStoreId,
           product_codigo: codigo,
           product_descricao: descricao,
           qtd_solicitada: qtd,
-          destination_store_id: destStoreId,
         },
       ];
     });
@@ -234,12 +301,12 @@ export default function NovaTransferenciaPage() {
   }
 
   function removeLine(tempId: string) {
-    setLines((prev) => prev.filter((item) => item.tempId !== tempId));
+    setAllLines((prev) => prev.filter((item) => item.tempId !== tempId));
   }
 
   function updateLineQty(tempId: string, newQty: number) {
     if (!Number.isInteger(newQty) || newQty < 1) return;
-    setLines((prev) =>
+    setAllLines((prev) =>
       prev.map((item) =>
         item.tempId === tempId ? { ...item, qtd_solicitada: newQty } : item
       )
@@ -247,7 +314,7 @@ export default function NovaTransferenciaPage() {
   }
 
   function updateLineDestination(tempId: string, newDestId: string) {
-    setLines((prev) =>
+    setAllLines((prev) =>
       prev.map((item) =>
         item.tempId === tempId
           ? { ...item, destination_store_id: newDestId }
@@ -256,55 +323,134 @@ export default function NovaTransferenciaPage() {
     );
   }
 
-  const storeById = useMemo(
-    () => new Map(stores.map((s) => [s.id, s])),
-    [stores]
+  // Contagem de itens por aba (origem)
+  const countsByOrigin = useMemo(() => {
+    const map = new Map<string, { skus: number; units: number }>();
+    for (const line of allLines) {
+      const current = map.get(line.origin_store_id) ?? { skus: 0, units: 0 };
+      current.skus += 1;
+      current.units += line.qtd_solicitada;
+      map.set(line.origin_store_id, current);
+    }
+    return map;
+  }, [allLines]);
+
+  // Itens da aba ativa, ordenados conforme modo selecionado
+  const currentTabLines = useMemo(() => {
+    const filtered = allLines.filter(
+      (line) => line.origin_store_id === activeOriginId
+    );
+    return sortDraftLines(
+      filtered,
+      sortMode,
+      siglaByStoreId
+    ) as UnifiedDraftItem[];
+  }, [allLines, activeOriginId, sortMode, siglaByStoreId]);
+
+  const currentTabUnits = useMemo(
+    () => currentTabLines.reduce((sum, l) => sum + l.qtd_solicitada, 0),
+    [currentTabLines]
   );
 
-  const siglaByStoreId = useMemo(
-    () => new Map(stores.map((s) => [s.id, s.sigla])),
-    [stores]
+  const totalUnitsAllTabs = useMemo(
+    () => allLines.reduce((sum, l) => sum + l.qtd_solicitada, 0),
+    [allLines]
   );
 
-  const displayedLines = useMemo(
-    () => sortDraftLines(lines, sortMode, siglaByStoreId),
-    [lines, sortMode, siglaByStoreId]
-  );
+  // Todos os itens de todas as abas ordenados para geração dos romaneios
+  const sortedAllLines = useMemo(() => {
+    return sortDraftLines(
+      allLines,
+      sortMode,
+      siglaByStoreId
+    ) as UnifiedDraftItem[];
+  }, [allLines, sortMode, siglaByStoreId]);
 
-  const groupedPreview = useMemo(() => {
-    if (!originStoreId || displayedLines.length === 0) return [];
+  const allBatchesPreview = useMemo(() => {
+    if (sortedAllLines.length === 0) return [];
     try {
-      const grouped = groupDraftLinesByDestination(originStoreId, displayedLines);
-      return grouped.sort((a, b) => {
-        const sA = siglaByStoreId.get(a.destination_store_id) ?? "";
-        const sB = siglaByStoreId.get(b.destination_store_id) ?? "";
-        return sA.localeCompare(sB, "pt-BR");
-      });
+      return groupMultiOriginDraftLines(sortedAllLines, siglaByStoreId);
     } catch {
       return [];
     }
-  }, [originStoreId, displayedLines, siglaByStoreId]);
+  }, [sortedAllLines, siglaByStoreId]);
 
-  const totalUnitsAll = useMemo(
-    () => lines.reduce((sum, l) => sum + l.qtd_solicitada, 0),
-    [lines]
-  );
-
-  async function handleSaveTransfers(publishStatus: "criado" | "rascunho") {
+  // Salva tudo em 1 único rascunho unificado (sem dividir loja a loja)
+  async function handleSaveUnifiedDraft() {
     setError(null);
+    setSuccessMsg(null);
 
-    if (!originStoreId || !orderDate) {
-      setError("Informe a Loja Origem e a Data do Pedido.");
+    if (!orderDate) {
+      setError("Informe a Data do Pedido.");
       return;
     }
-    if (lines.length === 0) {
-      setError("Adicione pelo menos um produto antes de salvar.");
+    if (allLines.length === 0) {
+      setError("Adicione pelo menos um produto em alguma aba antes de salvar o rascunho.");
+      return;
+    }
+
+    setSavingDraft(true);
+    try {
+      const supabase = createClient();
+      const payload = {
+        order_date: orderDate,
+        observacao_master: observacaoMaster.trim(),
+        items_json: allLines,
+        created_by: profile?.id ?? null,
+        created_by_email: profile?.email ?? "",
+      };
+
+      if (draftId) {
+        const { error: updErr } = await supabase
+          .from("transfer_drafts")
+          .update(payload)
+          .eq("id", draftId);
+        if (updErr) throw new Error(updErr.message);
+      } else {
+        const { data: created, error: insErr } = await supabase
+          .from("transfer_drafts")
+          .insert(payload)
+          .select("id")
+          .single();
+        if (insErr || !created) {
+          throw new Error(
+            insErr?.message ??
+              "Erro ao salvar rascunho. Verifique se a migração SQL de rascunhos (migration_003) foi executada no Supabase."
+          );
+        }
+        setDraftId(created.id);
+        router.replace(`/nova-transferencia?draft=${created.id}`);
+      }
+
+      setSuccessMsg(
+        `Rascunho completo salvo (${countsByOrigin.size} loja(s), ${allLines.length} itens, ${totalUnitsAllTabs} un.)! Você pode sair e continuar editando tudo junto depois.`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Erro ao salvar rascunho."
+      );
+    } finally {
+      setSavingDraft(false);
+    }
+  }
+
+  // Envia TODAS as abas para as respectivas lojas (gera romaneios com status 'criado')
+  async function handlePublishAll() {
+    setError(null);
+    setSuccessMsg(null);
+
+    if (!orderDate) {
+      setError("Informe a Data do Pedido.");
+      return;
+    }
+    if (sortedAllLines.length === 0) {
+      setError("Adicione pelo menos um produto antes de enviar.");
       return;
     }
 
     let batches;
     try {
-      batches = groupDraftLinesByDestination(originStoreId, displayedLines);
+      batches = groupMultiOriginDraftLines(sortedAllLines, siglaByStoreId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro de validação.");
       return;
@@ -318,11 +464,11 @@ export default function NovaTransferenciaPage() {
         const { data: createdTransfer, error: transferErr } = await supabase
           .from("transfers")
           .insert({
-            origin_store_id: originStoreId,
+            origin_store_id: batch.origin_store_id,
             destination_store_id: batch.destination_store_id,
             order_date: orderDate,
             observacao_master: observacaoMaster.trim(),
-            status: publishStatus,
+            status: "criado",
             has_store_changes: false,
             created_by: profile?.id ?? null,
             created_by_email: profile?.email ?? "",
@@ -353,9 +499,12 @@ export default function NovaTransferenciaPage() {
           .from("transfer_items")
           .insert(itemsPayload);
 
-        if (itemsErr) {
-          throw new Error(itemsErr.message);
-        }
+        if (itemsErr) throw new Error(itemsErr.message);
+      }
+
+      // Se estava editando um rascunho salvo, remove após publicar tudo
+      if (draftId) {
+        await supabase.from("transfer_drafts").delete().eq("id", draftId);
       }
 
       router.push("/");
@@ -364,7 +513,7 @@ export default function NovaTransferenciaPage() {
       setError(
         err instanceof Error
           ? err.message
-          : "Erro ao salvar transferências no banco."
+          : "Erro ao enviar transferências para as lojas."
       );
     } finally {
       setSubmitting(false);
@@ -383,12 +532,21 @@ export default function NovaTransferenciaPage() {
     );
   }
 
-  const originStore = storeById.get(originStoreId);
+  if (loadingDraft) {
+    return (
+      <div className="flex flex-col items-center justify-center py-20 text-slate-500">
+        <Loader2 className="h-7 w-7 animate-spin text-slate-900" />
+        <p className="mt-2 text-sm">Carregando rascunho completo...</p>
+      </div>
+    );
+  }
+
+  const activeOriginStore = storeById.get(activeOriginId);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5">
       {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <Link
             href="/"
@@ -397,12 +555,20 @@ export default function NovaTransferenciaPage() {
             <ArrowLeft className="h-3.5 w-3.5" />
             Voltar ao Painel
           </Link>
-          <h1 className="mt-1 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-            Nova Transferência
-          </h1>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+              {draftId ? "Editando Rascunho Completo" : "Nova Transferência"}
+            </h1>
+            {draftId && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+                <FileEdit className="h-3 w-3" />
+                Rascunho salvo
+              </span>
+            )}
+          </div>
           <p className="text-xs text-slate-500 sm:text-sm">
-            Lance os itens da loja de origem para um ou mais destinos — o sistema
-            gera automaticamente 1 romaneio por destino.
+            Alterne entre as abas das lojas abaixo para montar todas as origens
+            ao mesmo tempo — igual à planilha.
           </p>
         </div>
       </div>
@@ -414,26 +580,16 @@ export default function NovaTransferenciaPage() {
         </div>
       )}
 
-      {/* Passo 1: Cabeçalho Origem + Data */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-600">
-              Loja Origem (DE) *
-            </label>
-            <select
-              value={originStoreId}
-              onChange={(e) => setOriginStoreId(e.target.value)}
-              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900"
-            >
-              {activeStores.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.sigla} — {s.nome_exibicao} (BPCS {s.bpcs})
-                </option>
-              ))}
-            </select>
-          </div>
+      {successMsg && (
+        <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+          <span>{successMsg}</span>
+        </div>
+      )}
 
+      {/* Passo 1: Data + Observação Global */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-600">
               Data do Pedido *
@@ -459,16 +615,76 @@ export default function NovaTransferenciaPage() {
             />
           </div>
         </div>
+
+        {/* Abas de Todas as Lojas / ERs (Origem) */}
+        <div className="mt-4 border-t border-slate-100 pt-4">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
+              Abas de Loja Origem (DE) — clique para alternar sem perder itens
+            </span>
+            <span className="text-xs font-semibold text-slate-500">
+              {countsByOrigin.size} loja(s) com itens •{" "}
+              <strong className="text-slate-900">
+                {totalUnitsAllTabs} un.
+              </strong>{" "}
+              no total
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {activeStores.map((store) => {
+              const isSelected = store.id === activeOriginId;
+              const stats = countsByOrigin.get(store.id);
+              return (
+                <button
+                  key={store.id}
+                  type="button"
+                  onClick={() => setActiveOriginId(store.id)}
+                  className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition active:scale-[0.98] ${
+                    isSelected
+                      ? "border-slate-900 bg-slate-900 text-white shadow-sm"
+                      : stats
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                      : "border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 hover:bg-white"
+                  }`}
+                >
+                  <span>{store.sigla}</span>
+                  {stats && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                        isSelected
+                          ? "bg-white text-slate-900"
+                          : "bg-emerald-600 text-white"
+                      }`}
+                    >
+                      {stats.skus}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
-      {/* Passo 2: Formulário Rápido de Adição de Produto */}
+      {/* Passo 2: Formulário Rápido de Adição de Produto (para a aba ativa) */}
       <form
         onSubmit={handleAddLine}
         className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5"
       >
-        <h2 className="mb-3 text-sm font-bold text-slate-900">
-          Adicionar Produto
-        </h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-slate-900">
+            Adicionar Produto saindo de{" "}
+            <span className="rounded-md bg-slate-900 px-2 py-0.5 text-white">
+              {activeOriginStore?.sigla ?? "—"}
+            </span>
+          </h2>
+          {activeOriginStore && (
+            <span className="text-xs text-slate-500">
+              {activeOriginStore.nome_exibicao} • BPCS {activeOriginStore.bpcs}
+            </span>
+          )}
+        </div>
 
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
           {/* Código */}
@@ -496,7 +712,6 @@ export default function NovaTransferenciaPage() {
               )}
             </div>
 
-            {/* Dropdown de sugestões */}
             {showSuggestions && suggestions.length > 0 && (
               <div className="absolute left-0 right-0 z-20 mt-1 max-h-60 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
                 {suggestions.map((p) => (
@@ -542,7 +757,7 @@ export default function NovaTransferenciaPage() {
             />
           </div>
 
-          {/* Quantidade */}
+          {/* Quantidade + Destino + Adicionar */}
           <div className="grid grid-cols-2 gap-3 lg:col-span-5 lg:grid-cols-12">
             <div className="lg:col-span-3">
               <label className="mb-1 block text-xs font-semibold text-slate-600">
@@ -559,7 +774,6 @@ export default function NovaTransferenciaPage() {
               />
             </div>
 
-            {/* Destino */}
             <div className="lg:col-span-5">
               <label className="mb-1 block text-xs font-semibold text-slate-600">
                 PARA (Destino)
@@ -582,7 +796,6 @@ export default function NovaTransferenciaPage() {
               </select>
             </div>
 
-            {/* Botão Adicionar */}
             <div className="col-span-2 flex items-end lg:col-span-4">
               <button
                 type="submit"
@@ -596,23 +809,25 @@ export default function NovaTransferenciaPage() {
         </div>
       </form>
 
-      {/* Passo 3: Grade + Resumo Agrupado por Destino */}
+      {/* Passo 3: Grade da Aba Atual + Resumo Completo de Todas as Lojas */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Lista de Itens */}
+        {/* Itens da Aba Ativa */}
         <div className="lg:col-span-8">
           <div className="rounded-2xl border border-slate-200 bg-white shadow-xs">
             <div className="flex flex-col gap-2 border-b border-slate-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-3">
                 <h2 className="text-sm font-bold text-slate-900">
-                  Itens na Lista ({lines.length})
+                  Itens de {activeOriginStore?.sigla ?? "—"} (
+                  {currentTabLines.length})
                 </h2>
                 <span className="text-xs font-semibold text-slate-500">
-                  Total:{" "}
-                  <strong className="text-slate-900">{totalUnitsAll}</strong> un.
+                  Subtotal aba:{" "}
+                  <strong className="text-slate-900">{currentTabUnits}</strong>{" "}
+                  un.
                 </span>
               </div>
 
-              {lines.length > 0 && (
+              {currentTabLines.length > 0 && (
                 <div className="flex items-center gap-1.5">
                   <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                   <select
@@ -635,16 +850,17 @@ export default function NovaTransferenciaPage() {
               )}
             </div>
 
-            {lines.length === 0 ? (
+            {currentTabLines.length === 0 ? (
               <div className="px-4 py-12 text-center text-sm text-slate-400">
-                Digite um código acima e pressione <strong>Enter</strong> para
-                montar a lista de transferência.
+                Nenhum item lançado para{" "}
+                <strong>{activeOriginStore?.sigla ?? "esta loja"}</strong>.
+                Digite um código acima ou clique em outra aba de loja.
               </div>
             ) : (
               <>
                 {/* Cards Mobile */}
                 <div className="divide-y divide-slate-100 md:hidden">
-                  {displayedLines.map((line) => (
+                  {currentTabLines.map((line) => (
                     <div key={line.tempId} className="space-y-2 p-3.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -754,7 +970,7 @@ export default function NovaTransferenciaPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {displayedLines.map((line) => (
+                      {currentTabLines.map((line) => (
                         <tr key={line.tempId} className="hover:bg-slate-50/70">
                           <td className="px-4 py-2.5 font-mono text-xs font-bold text-slate-800">
                             {line.product_codigo}
@@ -814,45 +1030,57 @@ export default function NovaTransferenciaPage() {
           </div>
         </div>
 
-        {/* Resumo por Destino + Ações */}
+        {/* Resumo Completo de TODAS as Abas + Salvar Rascunho Unificado / Enviar */}
         <div className="space-y-4 lg:col-span-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
             <h2 className="text-sm font-bold text-slate-900">
-              Romaneios que serão gerados ({groupedPreview.length})
+              Resumo Geral ({allBatchesPreview.length} romaneio
+              {allBatchesPreview.length === 1 ? "" : "s"})
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Cada destino vira um romaneio separado para facilitar a separação
-              e impressão na caixa.
+              Soma de todas as abas. Salve como rascunho único para editar tudo
+              junto depois, ou envie para gerar os romaneios nas lojas.
             </p>
 
-            {groupedPreview.length === 0 ? (
+            {allBatchesPreview.length === 0 ? (
               <p className="mt-4 rounded-xl bg-slate-50 p-3 text-center text-xs text-slate-400">
-                Nenhum destino na lista ainda.
+                Nenhum item lançado nas abas ainda.
               </p>
             ) : (
-              <ul className="mt-3 space-y-2">
-                {groupedPreview.map((group) => {
+              <ul className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-0.5">
+                {allBatchesPreview.map((group) => {
+                  const orig = storeById.get(group.origin_store_id);
                   const dest = storeById.get(group.destination_store_id);
+                  const isCurrentOrigin =
+                    group.origin_store_id === activeOriginId;
+
                   return (
-                    <li
-                      key={group.destination_store_id}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs"
-                    >
-                      <div className="flex items-center gap-1.5 font-bold text-slate-900">
-                        <span>{originStore?.sigla ?? "DE"}</span>
-                        <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
-                        <span className="rounded bg-slate-900 px-1.5 py-0.5 text-white">
-                          {dest?.sigla ?? "PARA"}
-                        </span>
-                      </div>
-                      <div className="text-right">
-                        <span className="font-bold text-slate-900">
-                          {group.totalUnits} un.
-                        </span>
-                        <span className="ml-1.5 text-slate-500">
-                          ({group.totalSkus} SKUs)
-                        </span>
-                      </div>
+                    <li key={`${group.origin_store_id}-${group.destination_store_id}`}>
+                      <button
+                        type="button"
+                        onClick={() => setActiveOriginId(group.origin_store_id)}
+                        className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-xs transition ${
+                          isCurrentOrigin
+                            ? "border-slate-900 bg-slate-50"
+                            : "border-slate-200 bg-white hover:bg-slate-50"
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                          <span>{orig?.sigla ?? "DE"}</span>
+                          <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+                          <span className="rounded bg-slate-900 px-1.5 py-0.5 text-white">
+                            {dest?.sigla ?? "PARA"}
+                          </span>
+                        </div>
+                        <div className="text-right">
+                          <span className="font-bold text-slate-900">
+                            {group.totalUnits} un.
+                          </span>
+                          <span className="ml-1.5 text-slate-500">
+                            ({group.totalSkus} SKUs)
+                          </span>
+                        </div>
+                      </button>
                     </li>
                   );
                 })}
@@ -862,8 +1090,8 @@ export default function NovaTransferenciaPage() {
             <div className="mt-5 space-y-2.5">
               <button
                 type="button"
-                disabled={submitting || lines.length === 0}
-                onClick={() => void handleSaveTransfers("criado")}
+                disabled={submitting || savingDraft || allLines.length === 0}
+                onClick={() => void handlePublishAll()}
                 className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-slate-800 active:scale-[0.98] disabled:opacity-50"
               >
                 {submitting ? (
@@ -871,22 +1099,42 @@ export default function NovaTransferenciaPage() {
                 ) : (
                   <Send className="h-4 w-4" />
                 )}
-                Criar e Enviar para Loja ({groupedPreview.length})
+                Enviar para Lojas ({allBatchesPreview.length})
               </button>
 
               <button
                 type="button"
-                disabled={submitting || lines.length === 0}
-                onClick={() => void handleSaveTransfers("rascunho")}
+                disabled={savingDraft || submitting || allLines.length === 0}
+                onClick={() => void handleSaveUnifiedDraft()}
                 className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
-                <Save className="h-4 w-4" />
-                Salvar como Rascunho (só Master vê)
+                {savingDraft ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Save className="h-4 w-4" />
+                )}
+                {draftId
+                  ? "Atualizar Rascunho Completo"
+                  : "Salvar Rascunho Completo (todas as lojas)"}
               </button>
             </div>
           </div>
         </div>
       </div>
     </div>
+  );
+}
+
+export default function NovaTransferenciaPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex justify-center py-20">
+          <Loader2 className="h-7 w-7 animate-spin text-slate-900" />
+        </div>
+      }
+    >
+      <NovaTransferenciaContent />
+    </Suspense>
   );
 }
