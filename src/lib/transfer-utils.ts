@@ -1,0 +1,207 @@
+import type { TransferItem, TransferStatus } from "@/types/database";
+
+export interface DraftLineItem {
+  tempId: string;
+  product_codigo: string;
+  product_descricao: string;
+  qtd_solicitada: number;
+  destination_store_id: string;
+}
+
+export interface GroupedDestinationBatch {
+  destination_store_id: string;
+  items: DraftLineItem[];
+  totalSkus: number;
+  totalUnits: number;
+}
+
+export interface TransferSummary {
+  totalSkusAtivos: number;
+  totalSkusZerados: number;
+  totalUnidadesSolicitadas: number;
+  totalUnidadesEnviadas: number;
+  totalConferidos: number;
+  totalAlterados: number;
+  hasStoreChanges: boolean;
+}
+
+export const STATUS_ORDER: TransferStatus[] = [
+  "criado",
+  "separando",
+  "separado",
+  "enviado",
+];
+
+export const STATUS_META: Record<
+  TransferStatus,
+  {
+    label: string;
+    shortLabel: string;
+    badgeClass: string;
+    dotClass: string;
+    nextStatus: TransferStatus | null;
+    nextActionLabel: string | null;
+  }
+> = {
+  rascunho: {
+    label: "Rascunho",
+    shortLabel: "Rascunho",
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-300",
+    dotClass: "bg-slate-400",
+    nextStatus: "criado",
+    nextActionLabel: "Enviar para Loja",
+  },
+  criado: {
+    label: "Criado",
+    shortLabel: "Criado",
+    badgeClass: "bg-blue-50 text-blue-700 border-blue-200",
+    dotClass: "bg-blue-500",
+    nextStatus: "separando",
+    nextActionLabel: "Iniciar Separação",
+  },
+  separando: {
+    label: "Separando",
+    shortLabel: "Separando",
+    badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
+    dotClass: "bg-amber-500",
+    nextStatus: "separado",
+    nextActionLabel: "Marcar como Separado",
+  },
+  separado: {
+    label: "Separado",
+    shortLabel: "Separado",
+    badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
+    dotClass: "bg-indigo-500",
+    nextStatus: "enviado",
+    nextActionLabel: "Marcar como Enviado",
+  },
+  enviado: {
+    label: "Enviado",
+    shortLabel: "Enviado",
+    badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    dotClass: "bg-emerald-500",
+    nextStatus: null,
+    nextActionLabel: null,
+  },
+};
+
+export function groupDraftLinesByDestination(
+  originStoreId: string,
+  lines: DraftLineItem[]
+): GroupedDestinationBatch[] {
+  const map = new Map<string, DraftLineItem[]>();
+
+  for (const line of lines) {
+    if (!line.destination_store_id) {
+      throw new Error(`Item ${line.product_codigo} está sem loja de destino.`);
+    }
+    if (line.destination_store_id === originStoreId) {
+      throw new Error(
+        `Item ${line.product_codigo}: a loja de destino não pode ser igual à loja de origem.`
+      );
+    }
+    if (!Number.isInteger(line.qtd_solicitada) || line.qtd_solicitada < 1) {
+      throw new Error(
+        `Item ${line.product_codigo}: quantidade deve ser um número inteiro maior ou igual a 1.`
+      );
+    }
+    const existing = map.get(line.destination_store_id) ?? [];
+    existing.push(line);
+    map.set(line.destination_store_id, existing);
+  }
+
+  return Array.from(map.entries()).map(([destination_store_id, items]) => ({
+    destination_store_id,
+    items,
+    totalSkus: items.length,
+    totalUnits: items.reduce((sum, item) => sum + item.qtd_solicitada, 0),
+  }));
+}
+
+export function summarizeTransferItems(items: TransferItem[]): TransferSummary {
+  let totalSkusAtivos = 0;
+  let totalSkusZerados = 0;
+  let totalUnidadesSolicitadas = 0;
+  let totalUnidadesEnviadas = 0;
+  let totalConferidos = 0;
+  let totalAlterados = 0;
+
+  for (const item of items) {
+    totalUnidadesSolicitadas += item.qtd_solicitada;
+    const isZero = item.removido || item.qtd_enviada === 0;
+    if (isZero) {
+      totalSkusZerados += 1;
+    } else {
+      totalSkusAtivos += 1;
+      totalUnidadesEnviadas += item.qtd_enviada;
+    }
+    if (item.conferido) {
+      totalConferidos += 1;
+    }
+    const changed =
+      item.alterado_pela_loja ||
+      item.removido ||
+      item.qtd_enviada !== item.qtd_solicitada;
+    if (changed) {
+      totalAlterados += 1;
+    }
+  }
+
+  return {
+    totalSkusAtivos,
+    totalSkusZerados,
+    totalUnidadesSolicitadas,
+    totalUnidadesEnviadas,
+    totalConferidos,
+    totalAlterados,
+    hasStoreChanges: totalAlterados > 0,
+  };
+}
+
+export function formatTransferNumber(numero: number): string {
+  return String(numero).padStart(4, "0");
+}
+
+export function formatDateBR(isoDate: string): string {
+  if (!isoDate) return "";
+  const [year, month, day] = isoDate.slice(0, 10).split("-");
+  if (!year || !month || !day) return isoDate;
+  return `${day}/${month}/${year}`;
+}
+
+export function formatDateTimeBR(isoTimestamp: string | null | undefined): string {
+  if (!isoTimestamp) return "—";
+  const date = new Date(isoTimestamp);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
+export function getTodayIsoLocal(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function getStatusTimestampPatch(
+  nextStatus: TransferStatus,
+  nowIso: string = new Date().toISOString()
+): Record<string, string> {
+  if (nextStatus === "separando") {
+    return { started_separating_at: nowIso };
+  }
+  if (nextStatus === "separado") {
+    return { separated_at: nowIso };
+  }
+  if (nextStatus === "enviado") {
+    return { sent_at: nowIso };
+  }
+  return {};
+}

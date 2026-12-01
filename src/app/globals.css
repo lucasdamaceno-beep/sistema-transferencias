@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+}
+
+html,
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ============================================================================
+   IMPRESSÃO TÉRMICA BEMATECH MP-TH (BOBINA 30m x 80mm)
+   Área útil segura: 72mm (margem 4mm cada lado para evitar corte na cabeça térmica)
+   ============================================================================ */
+.thermal-sheet {
+  width: 80mm;
+  max-width: 100%;
+  background: #ffffff;
+  color: #000000;
+  font-family: Arial, Helvetica, sans-serif;
+  padding: 4mm;
+  box-sizing: border-box;
+}
+
+.thermal-mono {
+  font-family: "Courier New", Courier, monospace;
+}
+
+@media print {
+  @page {
+    size: 80mm auto;
+    margin: 0mm;
+  }
+
+  html,
+  body {
+    width: 80mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .thermal-print-container {
+    width: 80mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  .thermal-sheet {
+    width: 80mm !important;
+    margin: 0 !important;
+    padding: 3mm 4mm 6mm 4mm !important;
+    box-shadow: none !important;
+    border: none !important;
+    page-break-inside: auto;
+  }
+
+  .thermal-sheet-break {
+    page-break-after: always !important;
+    break-after: page !important;
+  }
+
+  .thermal-sheet-break:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+}
