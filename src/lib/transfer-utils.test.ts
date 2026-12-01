@@ -6,6 +6,7 @@ import {
   getStatusTimestampPatch,
   groupDraftLinesByDestination,
   isItemSubstituted,
+  sortDraftLines,
   STATUS_META,
   STATUS_ORDER,
   summarizeTransferItems,
@@ -169,6 +170,60 @@ describe("transfer-utils", () => {
     expect(getStatusTimestampPatch("enviado", "2026-12-01T12:00:00Z")).toEqual({
       sent_at: "2026-12-01T12:00:00Z",
     });
+  });
+
+  it("ordena linhas do rascunho por maior quantidade + PARA A-Z e por PARA A-Z + maior quantidade", () => {
+    const siglas = new Map([
+      ["s-api", "API"],
+      ["s-iva", "IVA"],
+      ["s-pab", "PAB"],
+    ]);
+    const draft = [
+      {
+        tempId: "1",
+        product_codigo: "90636",
+        product_descricao: "PROD API",
+        qtd_solicitada: 1,
+        destination_store_id: "s-api",
+      },
+      {
+        tempId: "2",
+        product_codigo: "94321",
+        product_descricao: "PROD IVA 8",
+        qtd_solicitada: 8,
+        destination_store_id: "s-iva",
+      },
+      {
+        tempId: "3",
+        product_codigo: "95801",
+        product_descricao: "PROD PAB 6",
+        qtd_solicitada: 6,
+        destination_store_id: "s-pab",
+      },
+      {
+        tempId: "4",
+        product_codigo: "86754",
+        product_descricao: "PROD IVA 6",
+        qtd_solicitada: 6,
+        destination_store_id: "s-iva",
+      },
+    ];
+
+    const byQtyThenDest = sortDraftLines(draft, "qty_desc_dest_asc", siglas);
+    expect(byQtyThenDest.map((x) => `${x.qtd_solicitada}-${siglas.get(x.destination_store_id)}`)).toEqual([
+      "8-IVA",
+      "6-IVA",
+      "6-PAB",
+      "1-API",
+    ]);
+
+    const byDestThenQty = sortDraftLines(draft, "dest_asc_qty_desc", siglas);
+    expect(byDestThenQty.map((x) => `${siglas.get(x.destination_store_id)}-${x.qtd_solicitada}`)).toEqual([
+      "API-1",
+      "IVA-8",
+      "IVA-6",
+      "PAB-6",
+    ]);
   });
 
   it("formata numero do romaneio e data brasileira", () => {

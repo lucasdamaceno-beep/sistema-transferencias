@@ -7,6 +7,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  ArrowUpDown,
   CheckCircle2,
   Loader2,
   Plus,
@@ -20,7 +21,9 @@ import { useAuth } from "@/components/AuthProvider";
 import {
   getTodayIsoLocal,
   groupDraftLinesByDestination,
+  sortDraftLines,
   type DraftLineItem,
+  type DraftSortMode,
 } from "@/lib/transfer-utils";
 import type { Product } from "@/types/database";
 
@@ -48,6 +51,7 @@ export default function NovaTransferenciaPage() {
 
   // Lista de itens lançados
   const [lines, setLines] = useState<DraftLineItem[]>([]);
+  const [sortMode, setSortMode] = useState<DraftSortMode>("qty_desc_dest_asc");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -257,14 +261,29 @@ export default function NovaTransferenciaPage() {
     [stores]
   );
 
+  const siglaByStoreId = useMemo(
+    () => new Map(stores.map((s) => [s.id, s.sigla])),
+    [stores]
+  );
+
+  const displayedLines = useMemo(
+    () => sortDraftLines(lines, sortMode, siglaByStoreId),
+    [lines, sortMode, siglaByStoreId]
+  );
+
   const groupedPreview = useMemo(() => {
-    if (!originStoreId || lines.length === 0) return [];
+    if (!originStoreId || displayedLines.length === 0) return [];
     try {
-      return groupDraftLinesByDestination(originStoreId, lines);
+      const grouped = groupDraftLinesByDestination(originStoreId, displayedLines);
+      return grouped.sort((a, b) => {
+        const sA = siglaByStoreId.get(a.destination_store_id) ?? "";
+        const sB = siglaByStoreId.get(b.destination_store_id) ?? "";
+        return sA.localeCompare(sB, "pt-BR");
+      });
     } catch {
       return [];
     }
-  }, [originStoreId, lines]);
+  }, [originStoreId, displayedLines, siglaByStoreId]);
 
   const totalUnitsAll = useMemo(
     () => lines.reduce((sum, l) => sum + l.qtd_solicitada, 0),
@@ -285,7 +304,7 @@ export default function NovaTransferenciaPage() {
 
     let batches;
     try {
-      batches = groupDraftLinesByDestination(originStoreId, lines);
+      batches = groupDraftLinesByDestination(originStoreId, displayedLines);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro de validação.");
       return;
@@ -582,14 +601,38 @@ export default function NovaTransferenciaPage() {
         {/* Lista de Itens */}
         <div className="lg:col-span-8">
           <div className="rounded-2xl border border-slate-200 bg-white shadow-xs">
-            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-              <h2 className="text-sm font-bold text-slate-900">
-                Itens na Lista ({lines.length})
-              </h2>
-              <span className="text-xs font-semibold text-slate-500">
-                Total: <strong className="text-slate-900">{totalUnitsAll}</strong>{" "}
-                un.
-              </span>
+            <div className="flex flex-col gap-2 border-b border-slate-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-3">
+                <h2 className="text-sm font-bold text-slate-900">
+                  Itens na Lista ({lines.length})
+                </h2>
+                <span className="text-xs font-semibold text-slate-500">
+                  Total:{" "}
+                  <strong className="text-slate-900">{totalUnitsAll}</strong> un.
+                </span>
+              </div>
+
+              {lines.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  <select
+                    aria-label="Ordenar lista de itens"
+                    value={sortMode}
+                    onChange={(e) =>
+                      setSortMode(e.target.value as DraftSortMode)
+                    }
+                    className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 outline-none focus:border-slate-900"
+                  >
+                    <option value="qty_desc_dest_asc">
+                      Maior Qtd. → PARA (A–Z)
+                    </option>
+                    <option value="dest_asc_qty_desc">
+                      PARA (A–Z) → Maior Qtd.
+                    </option>
+                    <option value="insertion">Ordem de lançamento</option>
+                  </select>
+                </div>
+              )}
             </div>
 
             {lines.length === 0 ? (
@@ -601,7 +644,7 @@ export default function NovaTransferenciaPage() {
               <>
                 {/* Cards Mobile */}
                 <div className="divide-y divide-slate-100 md:hidden">
-                  {lines.map((line) => (
+                  {displayedLines.map((line) => (
                     <div key={line.tempId} className="space-y-2 p-3.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -671,13 +714,47 @@ export default function NovaTransferenciaPage() {
                       <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase text-slate-500">
                         <th className="px-4 py-2.5">Código</th>
                         <th className="px-4 py-2.5">Produto</th>
-                        <th className="w-24 px-3 py-2.5 text-center">Qtd.</th>
-                        <th className="w-32 px-3 py-2.5">PARA</th>
+                        <th className="w-24 px-3 py-2.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() => setSortMode("qty_desc_dest_asc")}
+                            title="Ordenar por maior quantidade primeiro e depois PARA (A–Z)"
+                            className={`inline-flex items-center gap-1 uppercase transition hover:text-slate-900 ${
+                              sortMode === "qty_desc_dest_asc"
+                                ? "font-extrabold text-slate-900"
+                                : ""
+                            }`}
+                          >
+                            Qtd.
+                            <ArrowUpDown className="h-3 w-3" />
+                          </button>
+                        </th>
+                        <th className="w-32 px-3 py-2.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSortMode((prev) =>
+                                prev === "dest_asc_qty_desc"
+                                  ? "qty_desc_dest_asc"
+                                  : "dest_asc_qty_desc"
+                              )
+                            }
+                            title="Alternar ordenação da coluna PARA (A–Z / Maior Qtd.)"
+                            className={`inline-flex items-center gap-1 uppercase transition hover:text-slate-900 ${
+                              sortMode === "dest_asc_qty_desc"
+                                ? "font-extrabold text-slate-900"
+                                : ""
+                            }`}
+                          >
+                            PARA
+                            <ArrowUpDown className="h-3 w-3" />
+                          </button>
+                        </th>
                         <th className="w-12 px-3 py-2.5" />
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {lines.map((line) => (
+                      {displayedLines.map((line) => (
                         <tr key={line.tempId} className="hover:bg-slate-50/70">
                           <td className="px-4 py-2.5 font-mono text-xs font-bold text-slate-800">
                             {line.product_codigo}

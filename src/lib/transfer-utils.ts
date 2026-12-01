@@ -119,6 +119,44 @@ export const STATUS_META: Record<
   },
 };
 
+export type DraftSortMode =
+  | "insertion"
+  | "qty_desc_dest_asc"
+  | "dest_asc_qty_desc";
+
+export function sortDraftLines(
+  lines: DraftLineItem[],
+  mode: DraftSortMode,
+  siglaByStoreId: ReadonlyMap<string, string>
+): DraftLineItem[] {
+  if (mode === "insertion") return lines;
+
+  const getSigla = (storeId: string) =>
+    (siglaByStoreId.get(storeId) ?? "").toUpperCase();
+
+  return [...lines].sort((a, b) => {
+    const siglaA = getSigla(a.destination_store_id);
+    const siglaB = getSigla(b.destination_store_id);
+
+    if (mode === "qty_desc_dest_asc") {
+      if (b.qtd_solicitada !== a.qtd_solicitada) {
+        return b.qtd_solicitada - a.qtd_solicitada;
+      }
+      const cmpDest = siglaA.localeCompare(siglaB, "pt-BR");
+      if (cmpDest !== 0) return cmpDest;
+      return a.product_codigo.localeCompare(b.product_codigo, "pt-BR");
+    }
+
+    // dest_asc_qty_desc: PARA A-Z, depois maiores quantidades primeiro
+    const cmpDest = siglaA.localeCompare(siglaB, "pt-BR");
+    if (cmpDest !== 0) return cmpDest;
+    if (b.qtd_solicitada !== a.qtd_solicitada) {
+      return b.qtd_solicitada - a.qtd_solicitada;
+    }
+    return a.product_codigo.localeCompare(b.product_codigo, "pt-BR");
+  });
+}
+
 export function groupDraftLinesByDestination(
   originStoreId: string,
   lines: DraftLineItem[]
