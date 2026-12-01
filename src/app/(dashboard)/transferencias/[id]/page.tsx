@@ -16,6 +16,7 @@ import {
   Minus,
   Plus,
   Printer,
+  Repeat2,
   RotateCcw,
   Save,
   Send,
@@ -25,10 +26,12 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/components/AuthProvider";
 import { StatusBadge, StatusStepper } from "@/components/StatusBadge";
+import { SubstituteProductModal } from "@/components/SubstituteProductModal";
 import {
   formatDateBR,
   formatDateTimeBR,
   formatTransferNumber,
+  getEffectiveProduct,
   getStatusTimestampPatch,
   STATUS_META,
   summarizeTransferItems,
@@ -45,6 +48,8 @@ interface EditableItemState {
   removido: boolean;
   conferido: boolean;
   observacao_loja: string;
+  substituted_product_codigo: string | null;
+  substituted_product_descricao: string | null;
 }
 
 export default function TransferDetailPage() {
@@ -61,6 +66,9 @@ export default function TransferDetailPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [statusUpdating, setStatusUpdating] = useState(false);
+  const [substitutingItemId, setSubstitutingItemId] = useState<string | null>(
+    null
+  );
   const [message, setMessage] = useState<{
     type: "success" | "error";
     text: string;
@@ -111,6 +119,9 @@ export default function TransferDetailPage() {
             removido: item.removido,
             conferido: item.conferido,
             observacao_loja: item.observacao_loja ?? "",
+            substituted_product_codigo: item.substituted_product_codigo ?? null,
+            substituted_product_descricao:
+              item.substituted_product_descricao ?? null,
           };
         }
         setEdits(map);
@@ -149,14 +160,20 @@ export default function TransferDetailPage() {
     return items.map((item) => {
       const edit = edits[item.id];
       if (!edit) return item;
+      const isSub = Boolean(
+        edit.substituted_product_codigo &&
+          edit.substituted_product_codigo !== item.product_codigo
+      );
       const isChanged =
-        edit.removido || edit.qtd_enviada !== item.qtd_solicitada;
+        edit.removido || isSub || edit.qtd_enviada !== item.qtd_solicitada;
       return {
         ...item,
         qtd_enviada: edit.qtd_enviada,
         removido: edit.removido,
         conferido: edit.conferido,
         observacao_loja: edit.observacao_loja,
+        substituted_product_codigo: edit.substituted_product_codigo,
+        substituted_product_descricao: edit.substituted_product_descricao,
         alterado_pela_loja: isChanged,
       };
     });
@@ -177,7 +194,9 @@ export default function TransferDetailPage() {
         e.qtd_enviada !== item.qtd_enviada ||
         e.removido !== item.removido ||
         e.conferido !== item.conferido ||
-        e.observacao_loja !== (item.observacao_loja ?? "")
+        e.observacao_loja !== (item.observacao_loja ?? "") ||
+        (e.substituted_product_codigo ?? null) !==
+          (item.substituted_product_codigo ?? null)
       ) {
         return true;
       }
@@ -203,13 +222,28 @@ export default function TransferDetailPage() {
         const checkedChanged = edit.conferido !== original.conferido;
         const obsChanged =
           edit.observacao_loja.trim() !== (original.observacao_loja ?? "").trim();
+        const subChanged =
+          (edit.substituted_product_codigo ?? null) !==
+          (original.substituted_product_codigo ?? null);
 
-        if (!qtyChanged && !removedChanged && !checkedChanged && !obsChanged) {
+        if (
+          !qtyChanged &&
+          !removedChanged &&
+          !checkedChanged &&
+          !obsChanged &&
+          !subChanged
+        ) {
           continue;
         }
 
+        const isSubNow = Boolean(
+          edit.substituted_product_codigo &&
+            edit.substituted_product_codigo !== original.product_codigo
+        );
         const differsFromMaster =
-          edit.removido || edit.qtd_enviada !== original.qtd_solicitada;
+          edit.removido ||
+          isSubNow ||
+          edit.qtd_enviada !== original.qtd_solicitada;
 
         const { error: itemErr } = await supabase
           .from("transfer_items")
@@ -218,11 +252,52 @@ export default function TransferDetailPage() {
             removido: edit.removido || edit.qtd_enviada === 0,
             conferido: edit.conferido,
             observacao_loja: edit.observacao_loja.trim(),
+            substituted_product_codigo: isSubNow
+              ? edit.substituted_product_codigo
+              : null,
+            substituted_product_descricao: isSubNow
+              ? edit.substituted_product_descricao
+              : null,
             alterado_pela_loja: differsFromMaster,
           })
           .eq("id", original.id);
 
         if (itemErr) throw new Error(itemErr.message);
+
+        if (subChanged) {
+          const novaQtd = edit.removido ? 0 : edit.qtd_enviada;
+          if (isSubNow) {
+            logsToInsert.push({
+              transfer_id: transfer.id,
+              transfer_item_id: original.id,
+              product_codigo: original.product_codigo,
+              product_descricao: original.product_descricao,
+              qtd_anterior: original.qtd_enviada,
+              qtd_nova: novaQtd,
+              acao: "substituiu_produto",
+              observacao: `Substituído por ${edit.substituted_product_codigo} — ${edit.substituted_product_descricao}${
+                edit.observacao_loja.trim()
+                  ? ` (${edit.observacao_loja.trim()})`
+                  : ""
+              }`,
+              changed_by: profile?.id ?? null,
+              changed_by_email: profile?.email ?? "",
+            });
+          } else {
+            logsToInsert.push({
+              transfer_id: transfer.id,
+              transfer_item_id: original.id,
+              product_codigo: original.product_codigo,
+              product_descricao: original.product_descricao,
+              qtd_anterior: original.qtd_enviada,
+              qtd_nova: novaQtd,
+              acao: "removeu_substituicao",
+              observacao: `Voltou para o produto original ${original.product_codigo}`,
+              changed_by: profile?.id ?? null,
+              changed_by_email: profile?.email ?? "",
+            });
+          }
+        }
 
         if (qtyChanged || removedChanged) {
           const novaQtd = edit.removido ? 0 : edit.qtd_enviada;
@@ -236,8 +311,10 @@ export default function TransferDetailPage() {
           logsToInsert.push({
             transfer_id: transfer.id,
             transfer_item_id: original.id,
-            product_codigo: original.product_codigo,
-            product_descricao: original.product_descricao,
+            product_codigo:
+              edit.substituted_product_codigo ?? original.product_codigo,
+            product_descricao:
+              edit.substituted_product_descricao ?? original.product_descricao,
             qtd_anterior: original.qtd_enviada,
             qtd_nova: novaQtd,
             acao,
@@ -645,14 +722,29 @@ export default function TransferDetailPage() {
 
       {/* Itens — Cards Mobile-first + Tabela Desktop */}
       <div className="rounded-2xl border border-slate-200 bg-white shadow-xs">
-        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
           <h2 className="text-sm font-bold text-slate-900">
             Itens para Separação ({items.length})
           </h2>
           {hasUnsavedChanges && (
-            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
-              Alterações não salvas
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+                Alterações não salvas
+              </span>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSaveChanges()}
+                className="hidden h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 sm:inline-flex"
+              >
+                {saving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5" />
+                )}
+                Salvar agora
+              </button>
+            </div>
           )}
         </div>
 
@@ -664,9 +756,21 @@ export default function TransferDetailPage() {
               removido: item.removido,
               conferido: item.conferido,
               observacao_loja: item.observacao_loja ?? "",
+              substituted_product_codigo:
+                item.substituted_product_codigo ?? null,
+              substituted_product_descricao:
+                item.substituted_product_descricao ?? null,
             };
+            const effective = getEffectiveProduct({
+              product_codigo: item.product_codigo,
+              product_descricao: item.product_descricao,
+              substituted_product_codigo: edit.substituted_product_codigo,
+              substituted_product_descricao: edit.substituted_product_descricao,
+            });
             const isZero = edit.removido || edit.qtd_enviada === 0;
-            const isDiff = isZero || edit.qtd_enviada !== item.qtd_solicitada;
+            const isQtyDiff =
+              isZero || edit.qtd_enviada !== item.qtd_solicitada;
+            const isDiff = isQtyDiff || effective.isSubstituted;
             const delta = (isZero ? 0 : edit.qtd_enviada) - item.qtd_solicitada;
 
             return (
@@ -675,7 +779,9 @@ export default function TransferDetailPage() {
                 className={`space-y-3 p-4 ${
                   isZero
                     ? "bg-red-50/40"
-                    : isDiff
+                    : effective.isSubstituted
+                    ? "bg-purple-50/40"
+                    : isQtyDiff
                     ? "bg-orange-50/40"
                     : edit.conferido
                     ? "bg-emerald-50/30"
@@ -700,13 +806,25 @@ export default function TransferDetailPage() {
 
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs font-bold text-slate-900">
-                        {item.product_codigo}
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-mono text-xs font-bold ${
+                          effective.isSubstituted
+                            ? "bg-purple-100 text-purple-900"
+                            : "bg-slate-100 text-slate-900"
+                        }`}
+                      >
+                        {effective.codigo}
                       </span>
                       <span className="text-xs font-medium text-slate-500">
                         Master pediu: <strong>{item.qtd_solicitada}</strong>
                       </span>
-                      {isDiff && (
+                      {effective.isSubstituted && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-purple-100 px-2 py-0.5 text-[11px] font-bold text-purple-800">
+                          <Repeat2 className="h-3 w-3" />
+                          Substituído
+                        </span>
+                      )}
+                      {isQtyDiff && (
                         <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-orange-800">
                           {isZero
                             ? "ZERADO"
@@ -721,13 +839,19 @@ export default function TransferDetailPage() {
                           : "text-slate-900"
                       }`}
                     >
-                      {item.product_descricao}
+                      {effective.descricao}
                     </p>
+                    {effective.isSubstituted && (
+                      <p className="mt-0.5 text-[11px] text-slate-500 line-through">
+                        Original Master: {effective.originalCodigo} —{" "}
+                        {effective.originalDescricao}
+                      </p>
+                    )}
                   </div>
                 </div>
 
                 {/* Controles táteis grandes para celular */}
-                <div className="flex items-center justify-between gap-2 pl-10">
+                <div className="flex flex-wrap items-center justify-between gap-2 pl-10">
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
@@ -771,35 +895,46 @@ export default function TransferDetailPage() {
                     </button>
                   </div>
 
-                  {isZero ? (
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() =>
-                        updateItemEdit(item.id, {
-                          qtd_enviada: item.qtd_solicitada,
-                          removido: false,
-                        })
-                      }
-                      className="inline-flex h-11 items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
+                      onClick={() => setSubstitutingItemId(item.id)}
+                      className="inline-flex h-11 items-center gap-1 rounded-xl border border-purple-200 bg-white px-3 text-xs font-semibold text-purple-700 active:bg-purple-50"
                     >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      Restaurar
+                      <Repeat2 className="h-3.5 w-3.5" />
+                      {effective.isSubstituted ? "Trocar" : "Substituir"}
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateItemEdit(item.id, {
-                          qtd_enviada: 0,
-                          removido: true,
-                        })
-                      }
-                      className="inline-flex h-11 items-center gap-1 rounded-xl border border-red-200 bg-white px-3 text-xs font-semibold text-red-600"
-                    >
-                      <XCircle className="h-3.5 w-3.5" />
-                      Zerar
-                    </button>
-                  )}
+
+                    {isZero ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateItemEdit(item.id, {
+                            qtd_enviada: item.qtd_solicitada,
+                            removido: false,
+                          })
+                        }
+                        className="inline-flex h-11 items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Restaurar
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateItemEdit(item.id, {
+                            qtd_enviada: 0,
+                            removido: true,
+                          })
+                        }
+                        className="inline-flex h-11 items-center gap-1 rounded-xl border border-red-200 bg-white px-3 text-xs font-semibold text-red-600"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        Zerar
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Observação opcional quando alterado */}
@@ -833,8 +968,8 @@ export default function TransferDetailPage() {
                 <th className="px-3 py-3">Produto</th>
                 <th className="w-28 px-3 py-3 text-center">Pedido Master</th>
                 <th className="w-40 px-3 py-3 text-center">Qtd. Enviada</th>
-                <th className="w-56 px-3 py-3">Observação Loja</th>
-                <th className="w-24 px-3 py-3 text-right">Ação</th>
+                <th className="w-52 px-3 py-3">Observação Loja</th>
+                <th className="w-48 px-3 py-3 text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -844,9 +979,20 @@ export default function TransferDetailPage() {
                   removido: item.removido,
                   conferido: item.conferido,
                   observacao_loja: item.observacao_loja ?? "",
+                  substituted_product_codigo:
+                    item.substituted_product_codigo ?? null,
+                  substituted_product_descricao:
+                    item.substituted_product_descricao ?? null,
                 };
+                const effective = getEffectiveProduct({
+                  product_codigo: item.product_codigo,
+                  product_descricao: item.product_descricao,
+                  substituted_product_codigo: edit.substituted_product_codigo,
+                  substituted_product_descricao:
+                    edit.substituted_product_descricao,
+                });
                 const isZero = edit.removido || edit.qtd_enviada === 0;
-                const isDiff =
+                const isQtyDiff =
                   isZero || edit.qtd_enviada !== item.qtd_solicitada;
                 const delta =
                   (isZero ? 0 : edit.qtd_enviada) - item.qtd_solicitada;
@@ -857,7 +1003,9 @@ export default function TransferDetailPage() {
                     className={
                       isZero
                         ? "bg-red-50/40"
-                        : isDiff
+                        : effective.isSubstituted
+                        ? "bg-purple-50/40"
+                        : isQtyDiff
                         ? "bg-orange-50/40"
                         : edit.conferido
                         ? "bg-emerald-50/25"
@@ -880,7 +1028,20 @@ export default function TransferDetailPage() {
                       </button>
                     </td>
                     <td className="px-3 py-3 font-mono text-xs font-bold text-slate-900">
-                      {item.product_codigo}
+                      <span
+                        className={
+                          effective.isSubstituted
+                            ? "rounded bg-purple-100 px-1.5 py-0.5 text-purple-900"
+                            : ""
+                        }
+                      >
+                        {effective.codigo}
+                      </span>
+                      {effective.isSubstituted && (
+                        <p className="mt-0.5 text-[10px] font-normal text-slate-400 line-through">
+                          {effective.originalCodigo}
+                        </p>
+                      )}
                     </td>
                     <td className="px-3 py-3">
                       <p
@@ -890,16 +1051,30 @@ export default function TransferDetailPage() {
                             : "text-slate-900"
                         }`}
                       >
-                        {item.product_descricao}
+                        {effective.descricao}
                       </p>
-                      {isDiff && (
-                        <span className="mt-0.5 inline-flex items-center gap-1 rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold text-orange-800">
-                          <AlertTriangle className="h-3 w-3" />
-                          {isZero
-                            ? "Zerado pela loja"
-                            : `Alterado (${delta > 0 ? "+" : ""}${delta})`}
-                        </span>
+                      {effective.isSubstituted && (
+                        <p className="mt-0.5 text-[11px] text-slate-500 line-through">
+                          Original Master: {effective.originalCodigo} —{" "}
+                          {effective.originalDescricao}
+                        </p>
                       )}
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {effective.isSubstituted && (
+                          <span className="inline-flex items-center gap-1 rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold text-purple-800">
+                            <Repeat2 className="h-3 w-3" />
+                            Substituído pela loja
+                          </span>
+                        )}
+                        {isQtyDiff && (
+                          <span className="inline-flex items-center gap-1 rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold text-orange-800">
+                            <AlertTriangle className="h-3 w-3" />
+                            {isZero
+                              ? "Zerado pela loja"
+                              : `Alterado (${delta > 0 ? "+" : ""}${delta})`}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-3 py-3 text-center font-bold text-slate-600">
                       {item.qtd_solicitada}
@@ -962,35 +1137,46 @@ export default function TransferDetailPage() {
                       />
                     </td>
                     <td className="px-3 py-3 text-right">
-                      {isZero ? (
+                      <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={() =>
-                            updateItemEdit(item.id, {
-                              qtd_enviada: item.qtd_solicitada,
-                              removido: false,
-                            })
-                          }
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          onClick={() => setSubstitutingItemId(item.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-purple-200 bg-white px-2 py-1 text-xs font-semibold text-purple-700 hover:bg-purple-50"
                         >
-                          <RotateCcw className="h-3 w-3" />
-                          Restaurar
+                          <Repeat2 className="h-3 w-3" />
+                          Substituir
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateItemEdit(item.id, {
-                              qtd_enviada: 0,
-                              removido: true,
-                            })
-                          }
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2 py-1 text-xs font-semibold text-red-600 hover:bg-red-50"
-                        >
-                          <XCircle className="h-3 w-3" />
-                          Zerar
-                        </button>
-                      )}
+
+                        {isZero ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateItemEdit(item.id, {
+                                qtd_enviada: item.qtd_solicitada,
+                                removido: false,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            Restaurar
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateItemEdit(item.id, {
+                                qtd_enviada: 0,
+                                removido: true,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2 py-1 text-xs font-semibold text-red-600 hover:bg-red-50"
+                          >
+                            <XCircle className="h-3 w-3" />
+                            Zerar
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -1073,7 +1259,9 @@ export default function TransferDetailPage() {
                     </span>
                   </div>
                   <p className="mt-0.5 text-slate-700">
-                    {log.acao === "status_alterado" ? (
+                    {log.acao === "status_alterado" ||
+                    log.acao === "substituiu_produto" ||
+                    log.acao === "removeu_substituicao" ? (
                       <strong>{log.observacao}</strong>
                     ) : (
                       <>
@@ -1094,6 +1282,42 @@ export default function TransferDetailPage() {
           )}
         </div>
       </div>
+
+      {/* Modal de Substituição de Produto */}
+      {substitutingItemId && (() => {
+        const targetItem = items.find((i) => i.id === substitutingItemId);
+        const targetEdit = edits[substitutingItemId];
+        if (!targetItem || !targetEdit) return null;
+        return (
+          <SubstituteProductModal
+            item={targetItem}
+            currentSubCodigo={targetEdit.substituted_product_codigo}
+            currentSubDescricao={targetEdit.substituted_product_descricao}
+            currentObservacao={targetEdit.observacao_loja}
+            onConfirm={(newCodigo, newDescricao, obs) => {
+              updateItemEdit(targetItem.id, {
+                substituted_product_codigo: newCodigo,
+                substituted_product_descricao: newDescricao,
+                observacao_loja: obs,
+                removido: false,
+                qtd_enviada:
+                  targetEdit.qtd_enviada > 0
+                    ? targetEdit.qtd_enviada
+                    : targetItem.qtd_solicitada,
+              });
+              setSubstitutingItemId(null);
+            }}
+            onRevert={() => {
+              updateItemEdit(targetItem.id, {
+                substituted_product_codigo: null,
+                substituted_product_descricao: null,
+              });
+              setSubstitutingItemId(null);
+            }}
+            onClose={() => setSubstitutingItemId(null)}
+          />
+        );
+      })()}
 
       {/* Barra Fixa de Ações Mobile */}
       <div className="fixed inset-x-0 bottom-16 z-20 border-t border-slate-200 bg-white/95 p-3 shadow-lg backdrop-blur sm:hidden">

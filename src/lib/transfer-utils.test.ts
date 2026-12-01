@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   formatDateBR,
   formatTransferNumber,
+  getEffectiveProduct,
   getStatusTimestampPatch,
   groupDraftLinesByDestination,
+  isItemSubstituted,
   STATUS_META,
   STATUS_ORDER,
   summarizeTransferItems,
@@ -114,8 +116,41 @@ describe("transfer-utils", () => {
       totalUnidadesEnviadas: 8,
       totalConferidos: 2,
       totalAlterados: 2,
+      totalSubstituidos: 0,
       hasStoreChanges: true,
     });
+  });
+
+  it("reconhece item substituido pela loja e retorna produto efetivo para separacao/romaneio", () => {
+    const substitutedItem: TransferItem = {
+      id: "i4",
+      transfer_id: "t1",
+      product_codigo: "94321",
+      product_descricao: "CBEM DES COL V3 200ml",
+      substituted_product_codigo: "95801",
+      substituted_product_descricao: "NSPA OL GLOR 200ml",
+      qtd_solicitada: 6,
+      qtd_enviada: 6,
+      conferido: false,
+      removido: false,
+      observacao_loja: "Substituido por falta",
+      alterado_pela_loja: true,
+      sort_order: 0,
+    };
+
+    expect(isItemSubstituted(substitutedItem)).toBe(true);
+    expect(getEffectiveProduct(substitutedItem)).toEqual({
+      codigo: "95801",
+      descricao: "NSPA OL GLOR 200ml",
+      isSubstituted: true,
+      originalCodigo: "94321",
+      originalDescricao: "CBEM DES COL V3 200ml",
+    });
+
+    const summary = summarizeTransferItems([substitutedItem]);
+    expect(summary.totalSubstituidos).toBe(1);
+    expect(summary.totalAlterados).toBe(1);
+    expect(summary.hasStoreChanges).toBe(true);
   });
 
   it("define ordem correta dos status e timestamps de transicao", () => {

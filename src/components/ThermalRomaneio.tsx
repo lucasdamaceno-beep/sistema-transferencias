@@ -4,6 +4,7 @@ import {
   formatDateBR,
   formatDateTimeBR,
   formatTransferNumber,
+  getEffectiveProduct,
   STATUS_META,
   summarizeTransferItems,
 } from "@/lib/transfer-utils";
@@ -164,12 +165,13 @@ export function ThermalRomaneio({
         <div className="divide-y divide-dashed divide-black/60">
           {activeItems.map((item) => {
             const changed = item.qtd_enviada !== item.qtd_solicitada;
+            const effective = getEffectiveProduct(item);
             return (
               <div key={item.id} className="py-1.5 text-[10px] leading-snug">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <span className="thermal-mono mr-1.5 font-black">
-                      [ ] {item.product_codigo}
+                      [ ] {effective.codigo}
                     </span>
                     {changed && (
                       <span className="text-[8.5px] font-bold">
@@ -177,8 +179,13 @@ export function ThermalRomaneio({
                       </span>
                     )}
                     <p className="mt-0.5 break-words text-[10px] font-semibold">
-                      {item.product_descricao}
+                      {effective.descricao}
                     </p>
+                    {effective.isSubstituted && (
+                      <p className="text-[8.5px] font-bold">
+                        * Subst. cód. original {effective.originalCodigo}
+                      </p>
+                    )}
                     {item.observacao_loja && (
                       <p className="text-[8.5px] italic">
                         Obs: {item.observacao_loja}

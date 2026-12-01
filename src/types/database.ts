@@ -13,7 +13,9 @@ export type TransferLogAction =
   | "alterou_qtd"
   | "zerou_item"
   | "restaurou_item"
-  | "status_alterado";
+  | "status_alterado"
+  | "substituiu_produto"
+  | "removeu_substituicao";
 
 export interface Store {
   id: string;
@@ -66,6 +68,8 @@ export interface TransferItem {
   transfer_id: string;
   product_codigo: string;
   product_descricao: string;
+  substituted_product_codigo?: string | null;
+  substituted_product_descricao?: string | null;
   qtd_solicitada: number;
   qtd_enviada: number;
   conferido: boolean;

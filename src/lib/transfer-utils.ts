@@ -22,7 +22,41 @@ export interface TransferSummary {
   totalUnidadesEnviadas: number;
   totalConferidos: number;
   totalAlterados: number;
+  totalSubstituidos: number;
   hasStoreChanges: boolean;
+}
+
+export function isItemSubstituted(
+  item: Pick<
+    TransferItem,
+    "product_codigo" | "substituted_product_codigo" | "substituted_product_descricao"
+  >
+): boolean {
+  const subCode = (item.substituted_product_codigo ?? "").trim();
+  return Boolean(subCode && subCode !== item.product_codigo.trim());
+}
+
+export function getEffectiveProduct(
+  item: Pick<
+    TransferItem,
+    | "product_codigo"
+    | "product_descricao"
+    | "substituted_product_codigo"
+    | "substituted_product_descricao"
+  >
+) {
+  const substituted = isItemSubstituted(item);
+  return {
+    codigo: substituted
+      ? (item.substituted_product_codigo ?? item.product_codigo)
+      : item.product_codigo,
+    descricao: substituted
+      ? (item.substituted_product_descricao ?? item.product_descricao)
+      : item.product_descricao,
+    isSubstituted: substituted,
+    originalCodigo: item.product_codigo,
+    originalDescricao: item.product_descricao,
+  };
 }
 
 export const STATUS_ORDER: TransferStatus[] = [
@@ -125,10 +159,13 @@ export function summarizeTransferItems(items: TransferItem[]): TransferSummary {
   let totalUnidadesEnviadas = 0;
   let totalConferidos = 0;
   let totalAlterados = 0;
+  let totalSubstituidos = 0;
 
   for (const item of items) {
     totalUnidadesSolicitadas += item.qtd_solicitada;
     const isZero = item.removido || item.qtd_enviada === 0;
+    const substituted = isItemSubstituted(item);
+
     if (isZero) {
       totalSkusZerados += 1;
     } else {
@@ -138,9 +175,13 @@ export function summarizeTransferItems(items: TransferItem[]): TransferSummary {
     if (item.conferido) {
       totalConferidos += 1;
     }
+    if (substituted) {
+      totalSubstituidos += 1;
+    }
     const changed =
       item.alterado_pela_loja ||
       item.removido ||
+      substituted ||
       item.qtd_enviada !== item.qtd_solicitada;
     if (changed) {
       totalAlterados += 1;
@@ -154,6 +195,7 @@ export function summarizeTransferItems(items: TransferItem[]): TransferSummary {
     totalUnidadesEnviadas,
     totalConferidos,
     totalAlterados,
+    totalSubstituidos,
     hasStoreChanges: totalAlterados > 0,
   };
 }
