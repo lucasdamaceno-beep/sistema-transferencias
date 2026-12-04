@@ -1,73 +1,131 @@
 "use client";
 
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeftRight,
+  BarChart3,
   Building2,
-  ClipboardList,
   FileSpreadsheet,
+  Home,
+  Loader2,
   LogOut,
+  PackageCheck,
   PlusCircle,
   Users,
-  AlertTriangle,
-  Loader2,
 } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "./AuthProvider";
-import type { ReactNode } from "react";
 
 interface NavItem {
   href: string;
   label: string;
   shortLabel: string;
-  icon: typeof ClipboardList;
-  masterOnly?: boolean;
+  icon: typeof Home;
+  audience: "all" | "master" | "store";
 }
 
 const NAV_ITEMS: NavItem[] = [
   {
     href: "/",
-    label: "Transferências",
+    label: "Home",
+    shortLabel: "Home",
+    icon: Home,
+    audience: "all",
+  },
+  {
+    href: "/receber",
+    label: "Receber",
+    shortLabel: "Receber",
+    icon: PackageCheck,
+    audience: "store",
+  },
+  {
+    href: "/painel",
+    label: "Painel",
     shortLabel: "Painel",
-    icon: ClipboardList,
+    icon: BarChart3,
+    audience: "master",
   },
   {
     href: "/nova-transferencia",
     label: "Nova Transferência",
     shortLabel: "Nova",
     icon: PlusCircle,
-    masterOnly: true,
+    audience: "master",
   },
   {
     href: "/catalogo",
     label: "Catálogo CSV",
     shortLabel: "CSV",
     icon: FileSpreadsheet,
-    masterOnly: true,
+    audience: "master",
   },
   {
     href: "/lojas",
     label: "Lojas & ERs",
     shortLabel: "Lojas",
     icon: Building2,
-    masterOnly: true,
+    audience: "master",
   },
   {
     href: "/usuarios",
     label: "Usuários",
     shortLabel: "Usuários",
     icon: Users,
-    masterOnly: true,
+    audience: "master",
   },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { profile, loading, error, isMaster, signOut } = useAuth();
+  const [incomingCount, setIncomingCount] = useState(0);
 
-  // Páginas de impressão pura não devem exibir chrome quando impressas
   const isPrintRoute =
     pathname.includes("/imprimir") || pathname.startsWith("/imprimir-lote");
+
+  // Contador em tempo real de transferências chegando para a loja (badge em "Receber")
+  useEffect(() => {
+    if (isMaster || !profile?.store_id) return;
+
+    let cancelled = false;
+    const storeId = profile.store_id;
+
+    async function fetchIncoming() {
+      const supabase = createClient();
+      const { count } = await supabase
+        .from("transfers")
+        .select("*", { count: "exact", head: true })
+        .eq("destination_store_id", storeId)
+        .eq("status", "enviado");
+
+      if (!cancelled && typeof count === "number") {
+        setIncomingCount(count);
+      }
+    }
+
+    void fetchIncoming();
+
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`incoming-badge-${storeId}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "transfers" },
+        () => {
+          void fetchIncoming();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      void supabase.removeChannel(channel);
+    };
+  }, [isMaster, profile?.store_id]);
 
   if (loading) {
     return (
@@ -103,7 +161,20 @@ export function AppShell({ children }: { children: ReactNode }) {
     );
   }
 
-  const visibleNav = NAV_ITEMS.filter((item) => !item.masterOnly || isMaster);
+  const visibleNav = NAV_ITEMS.filter((item) => {
+    if (item.audience === "all") return true;
+    if (item.audience === "master") return isMaster;
+    return !isMaster;
+  });
+
+  // No celular, para o Master caber sem apertar, exibimos os 5 atalhos principais na barra inferior
+  const mobileNav = isMaster
+    ? visibleNav.filter((item) =>
+        ["/", "/painel", "/nova-transferencia", "/catalogo", "/lojas"].includes(
+          item.href
+        )
+      )
+    : visibleNav;
 
   const badgeText = isMaster
     ? "MASTER"
@@ -148,14 +219,27 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
+                className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
                   active
                     ? "bg-white text-slate-900 shadow-sm"
                     : "text-slate-300 hover:bg-white/10 hover:text-white"
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0" />
-                {item.label}
+                <span className="flex items-center gap-3">
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {item.label}
+                </span>
+                {item.href === "/receber" && incomingCount > 0 && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                      active
+                        ? "bg-emerald-600 text-white"
+                        : "bg-emerald-500 text-white"
+                    }`}
+                  >
+                    {incomingCount}
+                  </span>
+                )}
               </Link>
             );
           })}
@@ -199,9 +283,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* Conteúdo Principal */}
       <main
-        className={`flex-1 lg:pl-64 ${
-          isPrintRoute ? "" : "pb-24 lg:pb-8"
-        }`}
+        className={`flex-1 lg:pl-64 ${isPrintRoute ? "" : "pb-24 lg:pb-8"}`}
       >
         <div className="mx-auto w-full max-w-7xl px-3 py-4 sm:px-6 sm:py-6">
           {children}
@@ -214,10 +296,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div
             className="grid h-16"
             style={{
-              gridTemplateColumns: `repeat(${visibleNav.length}, minmax(0, 1fr))`,
+              gridTemplateColumns: `repeat(${mobileNav.length}, minmax(0, 1fr))`,
             }}
           >
-            {visibleNav.map((item) => {
+            {mobileNav.map((item) => {
               const Icon = item.icon;
               const active =
                 item.href === "/"
@@ -228,15 +310,22 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition ${
+                  className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition ${
                     active ? "text-slate-900" : "text-slate-400"
                   }`}
                 >
-                  <Icon
-                    className={`h-5 w-5 ${
-                      active ? "stroke-[2.4]" : "stroke-[1.8]"
-                    }`}
-                  />
+                  <div className="relative">
+                    <Icon
+                      className={`h-5 w-5 ${
+                        active ? "stroke-[2.4]" : "stroke-[1.8]"
+                      }`}
+                    />
+                    {item.href === "/receber" && incomingCount > 0 && (
+                      <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] font-extrabold text-white">
+                        {incomingCount}
+                      </span>
+                    )}
+                  </div>
                   <span>{item.shortLabel}</span>
                 </Link>
               );

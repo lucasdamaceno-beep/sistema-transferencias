@@ -17,7 +17,6 @@ function BatchPrintContent() {
 
   const dateFilter = searchParams.get("date") ?? "";
   const originFilter = searchParams.get("origin") ?? "";
-  const statusFilter = searchParams.get("status") ?? "";
 
   const loadBatch = useCallback(async () => {
     setLoading(true);
@@ -33,19 +32,19 @@ function BatchPrintContent() {
           items:transfer_items(*)
         `
         )
+        .eq("status", "aguardando_coleta")
         .order("order_date", { ascending: false })
         .order("numero", { ascending: true });
 
       if (dateFilter) query = query.eq("order_date", dateFilter);
       if (originFilter) query = query.eq("origin_store_id", originFilter);
-      if (statusFilter) query = query.eq("status", statusFilter);
 
       const { data } = await query.limit(50);
       if (data) setTransfers(data as Transfer[]);
     } finally {
       setLoading(false);
     }
-  }, [dateFilter, originFilter, statusFilter]);
+  }, [dateFilter, originFilter]);
 
   useEffect(() => {
     void loadBatch();

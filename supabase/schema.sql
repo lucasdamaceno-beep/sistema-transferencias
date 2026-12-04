@@ -72,10 +72,14 @@ CREATE TABLE IF NOT EXISTS public.transfers (
   order_date DATE NOT NULL,
   pedido_erp TEXT DEFAULT '',
   observacao_master TEXT DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'criado'
-    CHECK (status IN ('rascunho', 'criado', 'separando', 'separado', 'enviado')),
+  status TEXT NOT NULL DEFAULT 'em_separacao'
+    CHECK (status IN ('rascunho', 'em_separacao', 'aguardando_coleta', 'enviado', 'recebido')),
   has_store_changes BOOLEAN NOT NULL DEFAULT FALSE,
   print_count INTEGER NOT NULL DEFAULT 0,
+  collected_by_name TEXT DEFAULT '',
+  received_by_name TEXT DEFAULT '',
+  received_at TIMESTAMPTZ,
+  received_notes TEXT DEFAULT '',
   started_separating_at TIMESTAMPTZ,
   separated_at TIMESTAMPTZ,
   sent_at TIMESTAMPTZ,

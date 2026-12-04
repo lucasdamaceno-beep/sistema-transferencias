@@ -4,10 +4,10 @@ export type StoreTipo = "loja" | "er";
 
 export type TransferStatus =
   | "rascunho"
-  | "criado"
-  | "separando"
-  | "separado"
-  | "enviado";
+  | "em_separacao"
+  | "aguardando_coleta"
+  | "enviado"
+  | "recebido";
 
 export type TransferLogAction =
   | "alterou_qtd"
@@ -92,6 +92,10 @@ export interface Transfer {
   status: TransferStatus;
   has_store_changes: boolean;
   print_count: number;
+  collected_by_name?: string;
+  received_by_name?: string;
+  received_at?: string | null;
+  received_notes?: string;
   started_separating_at: string | null;
   separated_at: string | null;
   sent_at: string | null;

@@ -1,32 +1,40 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
-  CheckCircle2,
   Loader2,
+  Lock,
   Printer,
-  Send,
+  Truck,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useAuth } from "@/components/AuthProvider";
 import { ThermalRomaneio } from "@/components/ThermalRomaneio";
+import { CollectTransferModal } from "@/components/CollectionAndReceiptModals";
 import {
+  canMarkCollected,
+  canPrintRomaneio,
   formatTransferNumber,
   getStatusTimestampPatch,
   STATUS_META,
 } from "@/lib/transfer-utils";
-import type { Transfer, TransferItem, TransferStatus } from "@/types/database";
+import type { Transfer, TransferItem } from "@/types/database";
 
 export default function PrintTransferPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
+  const { profile, isMaster } = useAuth();
+
   const [transfer, setTransfer] = useState<Transfer | null>(null);
   const [items, setItems] = useState<TransferItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddress, setShowAddress] = useState(true);
   const [showZeroed, setShowZeroed] = useState(false);
-  const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [showCollectModal, setShowCollectModal] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!params?.id) return;
@@ -65,7 +73,7 @@ export default function PrintTransferPage() {
   }, [loadData]);
 
   async function handlePrint() {
-    if (!transfer) return;
+    if (!transfer || !canPrintRomaneio(transfer.status)) return;
     const supabase = createClient();
     const nowIso = new Date().toISOString();
     const nextCount = (transfer.print_count ?? 0) + 1;
@@ -85,24 +93,38 @@ export default function PrintTransferPage() {
     window.print();
   }
 
-  async function handleQuickStatus(nextStatus: TransferStatus) {
+  async function handleConfirmCollection(collectorName: string) {
     if (!transfer) return;
-    setUpdatingStatus(true);
+    setSubmitting(true);
     try {
       const supabase = createClient();
       const { error } = await supabase
         .from("transfers")
         .update({
-          status: nextStatus,
-          ...getStatusTimestampPatch(nextStatus),
+          status: "enviado",
+          collected_by_name: collectorName,
+          ...getStatusTimestampPatch("enviado"),
         })
         .eq("id", transfer.id);
 
       if (!error) {
-        setTransfer((prev) => (prev ? { ...prev, status: nextStatus } : prev));
+        await supabase.from("transfer_item_logs").insert({
+          transfer_id: transfer.id,
+          transfer_item_id: null,
+          product_codigo: "COLETA",
+          product_descricao: `Retirado por ${collectorName}`,
+          qtd_anterior: 0,
+          qtd_nova: 0,
+          acao: "status_alterado",
+          observacao: `Aguardando coleta → Enviado (Retirado por: ${collectorName})`,
+          changed_by: profile?.id ?? null,
+          changed_by_email: profile?.email ?? "",
+        });
+        setShowCollectModal(false);
+        router.push(`/transferencias/${transfer.id}`);
       }
     } finally {
-      setUpdatingStatus(false);
+      setSubmitting(false);
     }
   }
 
@@ -125,11 +147,48 @@ export default function PrintTransferPage() {
           href="/"
           className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white"
         >
-          Voltar
+          Voltar para Home
         </Link>
       </div>
     );
   }
+
+  // Trava: só permite imprimir na etapa "Aguardando coleta"
+  if (!canPrintRomaneio(transfer.status)) {
+    return (
+      <div className="mx-auto max-w-lg rounded-2xl border border-amber-200 bg-white p-6 text-center shadow-xs">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+          <Lock className="h-6 w-6" />
+        </div>
+        <h1 className="mt-3 text-lg font-bold text-slate-900">
+          Impressão disponível apenas em &ldquo;Aguardando coleta&rdquo;
+        </h1>
+        <p className="mt-1.5 text-sm text-slate-600">
+          Esta transferência está atualmente em{" "}
+          <strong>{STATUS_META[transfer.status]?.label}</strong>.
+          {transfer.status === "em_separacao"
+            ? " Finalize a separação primeiro para liberar o romaneio."
+            : " A impressão fica disponível somente antes da coleta."}
+        </p>
+        <Link
+          href={`/transferencias/${transfer.id}`}
+          className="mt-5 inline-flex h-11 items-center gap-2 rounded-xl bg-slate-900 px-5 text-sm font-bold text-white hover:bg-slate-800"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Voltar para a Transferência
+        </Link>
+      </div>
+    );
+  }
+
+  const isOriginStore = Boolean(
+    !isMaster && profile?.store_id === transfer.origin_store_id
+  );
+  const allowCollect = canMarkCollected(
+    transfer.status,
+    isOriginStore,
+    isMaster
+  );
 
   return (
     <div className="space-y-4">
@@ -148,9 +207,9 @@ export default function PrintTransferPage() {
               Impressão Térmica • Bematech MP-TH (80mm)
             </h1>
             <p className="text-xs text-slate-500">
-              Dica: na janela de impressão, escolha a impressora{" "}
-              <strong>Bematech</strong>, Margens: <strong>Nenhuma</strong> e
-              desmarque <strong>Cabeçalhos e rodapés</strong>.
+              Na janela de impressão, escolha a <strong>Bematech</strong>,
+              Margens: <strong>Nenhuma</strong> e desmarque{" "}
+              <strong>Cabeçalhos e rodapés</strong>.
             </p>
           </div>
 
@@ -163,61 +222,39 @@ export default function PrintTransferPage() {
               <Printer className="h-4 w-4" />
               Imprimir Romaneio (80mm)
             </button>
+
+            {allowCollect && (
+              <button
+                type="button"
+                onClick={() => setShowCollectModal(true)}
+                className="inline-flex h-11 items-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white shadow-sm hover:bg-indigo-700"
+              >
+                <Truck className="h-4 w-4" />
+                Sinalizar Coletado
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
-          <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-slate-700">
-            <label className="inline-flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                checked={showAddress}
-                onChange={(e) => setShowAddress(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300"
-              />
-              Incluir endereço/CNPJ da loja destino
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                checked={showZeroed}
-                onChange={(e) => setShowZeroed(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300"
-              />
-              Listar itens zerados no rodapé
-            </label>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-slate-500">
-              Status atual:{" "}
-              <strong className="text-slate-900">
-                {STATUS_META[transfer.status].label}
-              </strong>
-            </span>
-            {transfer.status !== "separado" && transfer.status !== "enviado" && (
-              <button
-                type="button"
-                disabled={updatingStatus}
-                onClick={() => void handleQuickStatus("separado")}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white hover:bg-indigo-700"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Marcar Separado
-              </button>
-            )}
-            {transfer.status !== "enviado" && (
-              <button
-                type="button"
-                disabled={updatingStatus}
-                onClick={() => void handleQuickStatus("enviado")}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700"
-              >
-                <Send className="h-3.5 w-3.5" />
-                Marcar Enviado
-              </button>
-            )}
-          </div>
+        <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-slate-100 pt-3 text-xs font-medium text-slate-700">
+          <label className="inline-flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={showAddress}
+              onChange={(e) => setShowAddress(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300"
+            />
+            Incluir endereço/CNPJ da loja destino
+          </label>
+          <label className="inline-flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={showZeroed}
+              onChange={(e) => setShowZeroed(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300"
+            />
+            Listar itens zerados no rodapé
+          </label>
         </div>
       </div>
 
@@ -230,6 +267,17 @@ export default function PrintTransferPage() {
           showZeroedItems={showZeroed}
         />
       </div>
+
+      {showCollectModal && (
+        <CollectTransferModal
+          transferNumber={formatTransferNumber(transfer.numero)}
+          originSigla={transfer.origin_store?.sigla ?? "—"}
+          destinationSigla={transfer.destination_store?.sigla ?? "—"}
+          submitting={submitting}
+          onConfirm={(name) => void handleConfirmCollection(name)}
+          onClose={() => setShowCollectModal(false)}
+        />
+      )}
     </div>
   );
 }

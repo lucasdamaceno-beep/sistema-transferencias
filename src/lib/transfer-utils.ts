@@ -1,4 +1,5 @@
 import type {
+  Transfer,
   TransferItem,
   TransferStatus,
   UnifiedDraftItem,
@@ -39,6 +40,28 @@ export interface TransferSummary {
   hasStoreChanges: boolean;
 }
 
+export interface MasterProgressMetrics {
+  total: number;
+  emSeparacao: number;
+  aguardandoColeta: number;
+  enviado: number;
+  recebido: number;
+  alteradasPelaLoja: number;
+  totalUnidadesConfirmadas: number;
+  percentualConcluido: number;
+  percentualExpedido: number;
+  porLojaOrigem: Array<{
+    storeId: string;
+    sigla: string;
+    total: number;
+    emSeparacao: number;
+    aguardandoColeta: number;
+    enviado: number;
+    recebido: number;
+    alteradas: number;
+  }>;
+}
+
 export function isItemSubstituted(
   item: Pick<
     TransferItem,
@@ -73,10 +96,10 @@ export function getEffectiveProduct(
 }
 
 export const STATUS_ORDER: TransferStatus[] = [
-  "criado",
-  "separando",
-  "separado",
+  "em_separacao",
+  "aguardando_coleta",
   "enviado",
+  "recebido",
 ];
 
 export const STATUS_META: Record<
@@ -84,53 +107,86 @@ export const STATUS_META: Record<
   {
     label: string;
     shortLabel: string;
+    helperText: string;
     badgeClass: string;
     dotClass: string;
-    nextStatus: TransferStatus | null;
-    nextActionLabel: string | null;
   }
 > = {
   rascunho: {
     label: "Rascunho",
     shortLabel: "Rascunho",
+    helperText: "Visível apenas para o Master antes de enviar à loja.",
     badgeClass: "bg-slate-100 text-slate-700 border-slate-300",
     dotClass: "bg-slate-400",
-    nextStatus: "criado",
-    nextActionLabel: "Enviar para Loja",
   },
-  criado: {
-    label: "Criado",
-    shortLabel: "Criado",
-    badgeClass: "bg-blue-50 text-blue-700 border-blue-200",
-    dotClass: "bg-blue-500",
-    nextStatus: "separando",
-    nextActionLabel: "Iniciar Separação",
-  },
-  separando: {
-    label: "Separando",
-    shortLabel: "Separando",
+  em_separacao: {
+    label: "Em separação",
+    shortLabel: "Separação",
+    helperText: "Confira os produtos, ajuste quantidades se precisar e finalize.",
     badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
     dotClass: "bg-amber-500",
-    nextStatus: "separado",
-    nextActionLabel: "Marcar como Separado",
   },
-  separado: {
-    label: "Separado",
-    shortLabel: "Separado",
-    badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
-    dotClass: "bg-indigo-500",
-    nextStatus: "enviado",
-    nextActionLabel: "Marcar como Enviado",
+  aguardando_coleta: {
+    label: "Aguardando coleta",
+    shortLabel: "Aguard. coleta",
+    helperText: "Imprima o romaneio 80mm e sinalize quando for coletado.",
+    badgeClass: "bg-blue-50 text-blue-700 border-blue-200",
+    dotClass: "bg-blue-600",
   },
   enviado: {
     label: "Enviado",
     shortLabel: "Enviado",
+    helperText: "Mercadoria retirada e a caminho da loja de destino.",
+    badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
+    dotClass: "bg-indigo-600",
+  },
+  recebido: {
+    label: "Recebido",
+    shortLabel: "Recebido",
+    helperText: "Entrega confirmada pela loja de destino.",
     badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
-    dotClass: "bg-emerald-500",
-    nextStatus: null,
-    nextActionLabel: null,
+    dotClass: "bg-emerald-600",
   },
 };
+
+export function canStoreEditItems(
+  status: TransferStatus,
+  isOriginStore: boolean,
+  isMaster: boolean
+): boolean {
+  if (isMaster) {
+    return status === "rascunho" || status === "em_separacao";
+  }
+  return isOriginStore && status === "em_separacao";
+}
+
+export function canPrintRomaneio(status: TransferStatus): boolean {
+  return status === "aguardando_coleta";
+}
+
+export function canReturnToEditing(
+  status: TransferStatus,
+  isOriginStore: boolean,
+  isMaster: boolean
+): boolean {
+  return status === "aguardando_coleta" && (isOriginStore || isMaster);
+}
+
+export function canMarkCollected(
+  status: TransferStatus,
+  isOriginStore: boolean,
+  isMaster: boolean
+): boolean {
+  return status === "aguardando_coleta" && (isOriginStore || isMaster);
+}
+
+export function canConfirmReceipt(
+  status: TransferStatus,
+  isDestinationStore: boolean,
+  isMaster: boolean
+): boolean {
+  return status === "enviado" && (isDestinationStore || isMaster);
+}
 
 export type DraftSortMode =
   | "insertion"
@@ -160,7 +216,6 @@ export function sortDraftLines(
       return a.product_codigo.localeCompare(b.product_codigo, "pt-BR");
     }
 
-    // dest_asc_qty_desc: PARA A-Z, depois maiores quantidades primeiro
     const cmpDest = siglaA.localeCompare(siglaB, "pt-BR");
     if (cmpDest !== 0) return cmpDest;
     if (b.qtd_solicitada !== a.qtd_solicitada) {
@@ -304,6 +359,84 @@ export function summarizeTransferItems(items: TransferItem[]): TransferSummary {
   };
 }
 
+export function calculateMasterProgress(
+  transfers: Transfer[]
+): MasterProgressMetrics {
+  const active = transfers.filter((t) => t.status !== "rascunho");
+  let emSeparacao = 0;
+  let aguardandoColeta = 0;
+  let enviado = 0;
+  let recebido = 0;
+  let alteradasPelaLoja = 0;
+  let totalUnidadesConfirmadas = 0;
+
+  const byOriginMap = new Map<
+    string,
+    {
+      storeId: string;
+      sigla: string;
+      total: number;
+      emSeparacao: number;
+      aguardandoColeta: number;
+      enviado: number;
+      recebido: number;
+      alteradas: number;
+    }
+  >();
+
+  for (const t of active) {
+    if (t.status === "em_separacao") emSeparacao += 1;
+    if (t.status === "aguardando_coleta") aguardandoColeta += 1;
+    if (t.status === "enviado") enviado += 1;
+    if (t.status === "recebido") recebido += 1;
+    if (t.has_store_changes) alteradasPelaLoja += 1;
+
+    const sum = summarizeTransferItems(t.items ?? []);
+    totalUnidadesConfirmadas += sum.totalUnidadesEnviadas;
+
+    const entry = byOriginMap.get(t.origin_store_id) ?? {
+      storeId: t.origin_store_id,
+      sigla: t.origin_store?.sigla ?? "—",
+      total: 0,
+      emSeparacao: 0,
+      aguardandoColeta: 0,
+      enviado: 0,
+      recebido: 0,
+      alteradas: 0,
+    };
+    entry.total += 1;
+    if (t.status === "em_separacao") entry.emSeparacao += 1;
+    if (t.status === "aguardando_coleta") entry.aguardandoColeta += 1;
+    if (t.status === "enviado") entry.enviado += 1;
+    if (t.status === "recebido") entry.recebido += 1;
+    if (t.has_store_changes) entry.alteradas += 1;
+    byOriginMap.set(t.origin_store_id, entry);
+  }
+
+  const total = active.length;
+  const percentualConcluido =
+    total > 0 ? Math.round((recebido / total) * 100) : 0;
+  const percentualExpedido =
+    total > 0 ? Math.round(((enviado + recebido) / total) * 100) : 0;
+
+  const porLojaOrigem = Array.from(byOriginMap.values()).sort((a, b) =>
+    a.sigla.localeCompare(b.sigla, "pt-BR")
+  );
+
+  return {
+    total,
+    emSeparacao,
+    aguardandoColeta,
+    enviado,
+    recebido,
+    alteradasPelaLoja,
+    totalUnidadesConfirmadas,
+    percentualConcluido,
+    percentualExpedido,
+    porLojaOrigem,
+  };
+}
+
 export function formatTransferNumber(numero: number): string {
   return String(numero).padStart(4, "0");
 }
@@ -340,14 +473,17 @@ export function getStatusTimestampPatch(
   nextStatus: TransferStatus,
   nowIso: string = new Date().toISOString()
 ): Record<string, string> {
-  if (nextStatus === "separando") {
+  if (nextStatus === "em_separacao") {
     return { started_separating_at: nowIso };
   }
-  if (nextStatus === "separado") {
+  if (nextStatus === "aguardando_coleta") {
     return { separated_at: nowIso };
   }
   if (nextStatus === "enviado") {
     return { sent_at: nowIso };
+  }
+  if (nextStatus === "recebido") {
+    return { received_at: nowIso };
   }
   return {};
 }

@@ -5,12 +5,14 @@ import Link from "next/link";
 import {
   AlertTriangle,
   ArrowRight,
+  BarChart3,
   Calendar,
   CheckSquare,
   FileEdit,
   Filter,
   Loader2,
   Package,
+  PackageCheck,
   PlusCircle,
   Printer,
   RefreshCw,
@@ -21,6 +23,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/components/AuthProvider";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
+  canPrintRomaneio,
   formatDateBR,
   formatDateTimeBR,
   formatTransferNumber,
@@ -30,9 +33,10 @@ import {
 } from "@/lib/transfer-utils";
 import type { Transfer, TransferDraft, TransferStatus } from "@/types/database";
 
-export default function DashboardPage() {
+export default function HomePage() {
   const { profile, stores, isMaster } = useAuth();
   const [transfers, setTransfers] = useState<Transfer[]>([]);
+  const [incomingCount, setIncomingCount] = useState(0);
   const [drafts, setDrafts] = useState<TransferDraft[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -44,7 +48,6 @@ export default function DashboardPage() {
   const [onlyChanges, setOnlyChanges] = useState(false);
   const [showFiltersMobile, setShowFiltersMobile] = useState(false);
 
-  // Seleção múltipla para exclusão em lote (Master)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
 
@@ -60,7 +63,10 @@ export default function DashboardPage() {
 
       try {
         const supabase = createClient();
-        const transfersPromise = supabase
+
+        // Para loja, a Home foca nas transferências que SAEM da sua loja (DE = minha loja).
+        // As que chegam (PARA = minha loja) ficam na aba "Receber".
+        let transfersQuery = supabase
           .from("transfers")
           .select(
             `
@@ -74,6 +80,10 @@ export default function DashboardPage() {
           .order("numero", { ascending: false })
           .limit(200);
 
+        if (!isMaster && profile?.store_id) {
+          transfersQuery = transfersQuery.eq("origin_store_id", profile.store_id);
+        }
+
         const draftsPromise = isMaster
           ? supabase
               .from("transfer_drafts")
@@ -82,9 +92,19 @@ export default function DashboardPage() {
               .limit(20)
           : Promise.resolve({ data: null, error: null });
 
-        const [transfersRes, draftsRes] = await Promise.all([
-          transfersPromise,
+        const incomingPromise =
+          !isMaster && profile?.store_id
+            ? supabase
+                .from("transfers")
+                .select("*", { count: "exact", head: true })
+                .eq("destination_store_id", profile.store_id)
+                .eq("status", "enviado")
+            : Promise.resolve({ count: 0 });
+
+        const [transfersRes, draftsRes, incomingRes] = await Promise.all([
+          transfersQuery,
           draftsPromise,
+          incomingPromise,
         ]);
 
         if (!transfersRes.error && transfersRes.data) {
@@ -93,12 +113,15 @@ export default function DashboardPage() {
         if (!draftsRes.error && draftsRes.data) {
           setDrafts(draftsRes.data as TransferDraft[]);
         }
+        if (typeof incomingRes.count === "number") {
+          setIncomingCount(incomingRes.count);
+        }
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [isMaster]
+    [isMaster, profile?.store_id]
   );
 
   useEffect(() => {
@@ -106,7 +129,7 @@ export default function DashboardPage() {
 
     const supabase = createClient();
     const channel = supabase
-      .channel("dashboard-transfers-realtime")
+      .channel("home-transfers-realtime")
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "transfers" },
@@ -139,19 +162,24 @@ export default function DashboardPage() {
     });
   }, [transfers, originFilter, destFilter, statusFilter, dateFilter, onlyChanges]);
 
+  const readyToPrintCount = useMemo(
+    () => filteredTransfers.filter((t) => canPrintRomaneio(t.status)).length,
+    [filteredTransfers]
+  );
+
   const counts = useMemo(() => {
     const base = {
-      criado: 0,
-      separando: 0,
-      separado: 0,
+      em_separacao: 0,
+      aguardando_coleta: 0,
       enviado: 0,
+      recebido: 0,
       alteradas: 0,
     };
     for (const t of transfers) {
-      if (t.status === "criado") base.criado += 1;
-      if (t.status === "separando") base.separando += 1;
-      if (t.status === "separado") base.separado += 1;
+      if (t.status === "em_separacao") base.em_separacao += 1;
+      if (t.status === "aguardando_coleta") base.aguardando_coleta += 1;
       if (t.status === "enviado") base.enviado += 1;
+      if (t.status === "recebido") base.recebido += 1;
       if (t.has_store_changes) base.alteradas += 1;
     }
     return base;
@@ -161,10 +189,10 @@ export default function DashboardPage() {
     const params = new URLSearchParams();
     if (dateFilter) params.set("date", dateFilter);
     if (originFilter) params.set("origin", originFilter);
-    else if (!isMaster && profile?.store_id) params.set("origin", profile.store_id);
-    if (statusFilter) params.set("status", statusFilter);
+    else if (!isMaster && profile?.store_id)
+      params.set("origin", profile.store_id);
     return params.toString();
-  }, [dateFilter, originFilter, isMaster, profile?.store_id, statusFilter]);
+  }, [dateFilter, originFilter, isMaster, profile?.store_id]);
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) => {
@@ -222,7 +250,7 @@ export default function DashboardPage() {
     if (!isMaster || selectedIds.size === 0) return;
     const ids = Array.from(selectedIds);
     const ok = window.confirm(
-      `Excluir definitivamente ${ids.length} transferência(s) selecionada(s)? Esta ação não pode ser desfeita.`
+      `Excluir definitivamente ${ids.length} transferência(s) selecionada(s)?`
     );
     if (!ok) return;
 
@@ -257,6 +285,13 @@ export default function DashboardPage() {
     }
   }
 
+  function getPrimaryButtonLabel(status: TransferStatus): string {
+    if (isMaster) return "Ver detalhes";
+    if (status === "em_separacao") return "Separar produtos";
+    if (status === "aguardando_coleta") return "Imprimir / Coletar";
+    return "Ver detalhes";
+  }
+
   return (
     <div className="space-y-4 sm:space-y-6">
       {/* Header */}
@@ -264,13 +299,13 @@ export default function DashboardPage() {
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
             {isMaster
-              ? "Painel de Transferências"
-              : `Transferências • ${profile?.store?.sigla ?? "Minha Loja"}`}
+              ? "Home • Transferências"
+              : `Home • Enviar (${profile?.store?.sigla ?? "Minha Loja"})`}
           </h1>
           <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">
             {isMaster
-              ? "Acompanhe em tempo real o status e qualquer alteração feita pelas lojas."
-              : "Confira os pedidos recebidos, ajuste quantidades se necessário e imprima o romaneio 80mm."}
+              ? "Gerencie todos os envios entre lojas e acompanhe alterações em tempo real."
+              : "Separe os pedidos abaixo, finalize a separação para imprimir o romaneio e sinalize a coleta."}
           </p>
         </div>
 
@@ -287,29 +322,63 @@ export default function DashboardPage() {
             <span className="hidden sm:inline">Atualizar</span>
           </button>
 
-          {filteredTransfers.length > 0 && (
+          {readyToPrintCount > 0 && (
             <Link
               href={`/imprimir-lote${batchPrintQuery ? `?${batchPrintQuery}` : ""}`}
               className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 active:scale-[0.98] sm:text-sm"
             >
               <Printer className="h-4 w-4" />
-              Imprimir Lote ({filteredTransfers.length})
+              Imprimir Lote ({readyToPrintCount})
             </Link>
           )}
 
           {isMaster && (
-            <Link
-              href="/nova-transferencia"
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white shadow-sm hover:bg-slate-800 active:scale-[0.98] sm:text-sm"
-            >
-              <PlusCircle className="h-4 w-4" />
-              Nova Transferência
-            </Link>
+            <>
+              <Link
+                href="/painel"
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 sm:text-sm"
+              >
+                <BarChart3 className="h-4 w-4" />
+                Painel
+              </Link>
+              <Link
+                href="/nova-transferencia"
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white shadow-sm hover:bg-slate-800 active:scale-[0.98] sm:text-sm"
+              >
+                <PlusCircle className="h-4 w-4" />
+                Nova Transferência
+              </Link>
+            </>
           )}
         </div>
       </div>
 
-      {/* Seção de Rascunhos Unificados (Somente Master) */}
+      {/* Aviso chamativo para a Loja quando houver caixas chegando em "Receber" */}
+      {!isMaster && incomingCount > 0 && (
+        <Link
+          href="/receber"
+          className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 shadow-xs transition hover:bg-emerald-100/70"
+        >
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+              <PackageCheck className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-sm font-extrabold text-emerald-950">
+                {incomingCount === 1
+                  ? "1 transferência chegando na sua loja!"
+                  : `${incomingCount} transferências chegando na sua loja!`}
+              </p>
+              <p className="text-xs text-emerald-800">
+                Toque aqui para ver os produtos e confirmar o recebimento.
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="h-5 w-5 shrink-0 text-emerald-700" />
+        </Link>
+      )}
+
+      {/* Rascunhos Unificados (Master) */}
       {isMaster && drafts.length > 0 && (
         <section className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 shadow-xs">
           <div className="mb-3 flex items-center justify-between gap-2">
@@ -320,7 +389,7 @@ export default function DashboardPage() {
               </h2>
             </div>
             <span className="text-[11px] font-medium text-amber-800">
-              Apenas o Master visualiza até clicar em Enviar para Lojas
+              Visível apenas para o Master
             </span>
           </div>
 
@@ -352,7 +421,7 @@ export default function DashboardPage() {
                         Pedido {formatDateBR(draft.order_date)}
                       </span>
                       <span className="text-xs font-semibold text-slate-700">
-                        {items.length} itens • {totalUnits} un.
+                        {items.length} produtos • {totalUnits} un.
                       </span>
                     </div>
                     <p className="truncate text-xs text-slate-600">
@@ -364,7 +433,7 @@ export default function DashboardPage() {
                       </strong>
                     </p>
                     <p className="text-[11px] text-slate-400">
-                      Atualizado em {formatDateTimeBR(draft.updated_at)}
+                      Salvo em {formatDateTimeBR(draft.updated_at)}
                     </p>
                   </div>
 
@@ -392,7 +461,7 @@ export default function DashboardPage() {
         </section>
       )}
 
-      {/* Cards de Status */}
+      {/* Cards de Status (4 etapas + Alteradas pela loja) */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
         {STATUS_ORDER.map((statusKey) => {
           const meta = STATUS_META[statusKey];
@@ -470,7 +539,7 @@ export default function DashboardPage() {
         </button>
       </div>
 
-      {/* Barra de Filtros */}
+      {/* Filtros */}
       <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-4">
         <div className="flex items-center justify-between sm:hidden">
           <button
@@ -480,13 +549,21 @@ export default function DashboardPage() {
           >
             <Filter className="h-4 w-4" />
             Filtros
-            {(originFilter || destFilter || statusFilter || dateFilter || onlyChanges) && (
+            {(originFilter ||
+              destFilter ||
+              statusFilter ||
+              dateFilter ||
+              onlyChanges) && (
               <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] text-white">
                 Ativos
               </span>
             )}
           </button>
-          {(originFilter || destFilter || statusFilter || dateFilter || onlyChanges) && (
+          {(originFilter ||
+            destFilter ||
+            statusFilter ||
+            dateFilter ||
+            onlyChanges) && (
             <button
               type="button"
               onClick={() => {
@@ -560,7 +637,7 @@ export default function DashboardPage() {
 
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-600">
-              Status
+              Etapa
             </label>
             <select
               value={statusFilter}
@@ -569,8 +646,7 @@ export default function DashboardPage() {
               }
               className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
             >
-              <option value="">Todos os status</option>
-              {isMaster && <option value="rascunho">Rascunho (antigo)</option>}
+              <option value="">Todas as etapas</option>
               {STATUS_ORDER.map((s) => (
                 <option key={s} value={s}>
                   {STATUS_META[s].label}
@@ -597,7 +673,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Barra de Exclusão em Lote (quando Master selecionou itens) */}
+      {/* Barra de Exclusão em Lote (Master) */}
       {isMaster && selectedIds.size > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3">
           <span className="text-xs font-bold text-red-900 sm:text-sm">
@@ -643,25 +719,18 @@ export default function DashboardPage() {
           <p className="mt-1 max-w-sm text-sm text-slate-500">
             {isMaster
               ? "Crie uma nova transferência ou ajuste os filtros acima."
-              : "Quando o Master enviar uma transferência para sua loja, ela aparecerá automaticamente aqui."}
+              : "Quando houver pedidos para sua loja separar, eles aparecerão automaticamente aqui."}
           </p>
-          {isMaster && (
-            <Link
-              href="/nova-transferencia"
-              className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800"
-            >
-              <PlusCircle className="h-4 w-4" />
-              Criar Transferência
-            </Link>
-          )}
         </div>
       ) : (
         <>
-          {/* Cards Mobile / Tablet */}
+          {/* Cards Mobile */}
           <div className="grid grid-cols-1 gap-3 lg:hidden">
             {filteredTransfers.map((t) => {
               const summary = summarizeTransferItems(t.items ?? []);
               const isSelected = selectedIds.has(t.id);
+              const showPrint = canPrintRomaneio(t.status);
+
               return (
                 <div
                   key={t.id}
@@ -711,14 +780,16 @@ export default function DashboardPage() {
                     <StatusBadge
                       status={t.status}
                       hasStoreChanges={t.has_store_changes}
+                      collectedByName={t.collected_by_name}
+                      receivedByName={t.received_by_name}
                       compact
                     />
                   </div>
 
-                  <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2.5 text-center text-xs">
+                  <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-2.5 text-center text-xs">
                     <div>
                       <p className="text-[10px] font-medium text-slate-500">
-                        SKUs
+                        Produtos
                       </p>
                       <p className="font-bold text-slate-900">
                         {summary.totalSkusAtivos}
@@ -726,7 +797,7 @@ export default function DashboardPage() {
                     </div>
                     <div>
                       <p className="text-[10px] font-medium text-slate-500">
-                        Unidades
+                        Qtd. confirmada
                       </p>
                       <p className="font-bold text-slate-900">
                         {summary.totalUnidadesEnviadas}
@@ -738,28 +809,26 @@ export default function DashboardPage() {
                         )}
                       </p>
                     </div>
-                    <div>
-                      <p className="text-[10px] font-medium text-slate-500">
-                        Impressões
-                      </p>
-                      <p className="font-bold text-slate-900">{t.print_count}</p>
-                    </div>
                   </div>
 
                   <div className="mt-3 flex items-center gap-2">
                     <Link
                       href={`/transferencias/${t.id}`}
-                      className="flex h-11 flex-1 items-center justify-center rounded-xl bg-slate-900 text-xs font-semibold text-white active:scale-[0.98]"
+                      className="flex h-11 flex-1 items-center justify-center rounded-xl bg-slate-900 text-xs font-bold text-white active:scale-[0.98]"
                     >
-                      {isMaster ? "Ver Detalhes" : "Abrir / Separar"}
+                      {getPrimaryButtonLabel(t.status)}
                     </Link>
-                    <Link
-                      href={`/transferencias/${t.id}/imprimir`}
-                      className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 active:scale-[0.98]"
-                    >
-                      <Printer className="h-4 w-4" />
-                      80mm
-                    </Link>
+
+                    {showPrint && (
+                      <Link
+                        href={`/transferencias/${t.id}/imprimir`}
+                        className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 active:scale-[0.98]"
+                      >
+                        <Printer className="h-4 w-4" />
+                        80mm
+                      </Link>
+                    )}
+
                     {isMaster && (
                       <button
                         type="button"
@@ -801,9 +870,9 @@ export default function DashboardPage() {
                   <th className="px-4 py-3">Nº</th>
                   <th className="px-4 py-3">Origem → Destino</th>
                   <th className="px-4 py-3">Data</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">SKUs</th>
-                  <th className="px-4 py-3 text-right">Unidades</th>
+                  <th className="px-4 py-3">Etapa / Situação</th>
+                  <th className="px-4 py-3 text-right">Produtos</th>
+                  <th className="px-4 py-3 text-right">Qtd. confirmada</th>
                   <th className="px-4 py-3 text-right">Ações</th>
                 </tr>
               </thead>
@@ -811,6 +880,8 @@ export default function DashboardPage() {
                 {filteredTransfers.map((t) => {
                   const summary = summarizeTransferItems(t.items ?? []);
                   const isSelected = selectedIds.has(t.id);
+                  const showPrint = canPrintRomaneio(t.status);
+
                   return (
                     <tr
                       key={t.id}
@@ -827,7 +898,9 @@ export default function DashboardPage() {
                           <button
                             type="button"
                             onClick={() => toggleSelect(t.id)}
-                            aria-label={`Selecionar #${formatTransferNumber(t.numero)}`}
+                            aria-label={`Selecionar #${formatTransferNumber(
+                              t.numero
+                            )}`}
                             className="inline-flex items-center justify-center text-slate-400 hover:text-slate-800"
                           >
                             {isSelected ? (
@@ -849,11 +922,6 @@ export default function DashboardPage() {
                             {t.destination_store?.sigla ?? "—"}
                           </span>
                         </div>
-                        {t.pedido_erp && (
-                          <p className="mt-0.5 text-xs text-slate-500">
-                            Pedido ERP: {t.pedido_erp}
-                          </p>
-                        )}
                       </td>
                       <td className="px-4 py-3.5 text-slate-700">
                         {formatDateBR(t.order_date)}
@@ -862,16 +930,13 @@ export default function DashboardPage() {
                         <StatusBadge
                           status={t.status}
                           hasStoreChanges={t.has_store_changes}
+                          collectedByName={t.collected_by_name}
+                          receivedByName={t.received_by_name}
                           compact
                         />
                       </td>
                       <td className="px-4 py-3.5 text-right font-semibold text-slate-800">
                         {summary.totalSkusAtivos}
-                        {summary.totalSkusZerados > 0 && (
-                          <span className="ml-1 text-xs font-normal text-orange-700">
-                            (-{summary.totalSkusZerados})
-                          </span>
-                        )}
                       </td>
                       <td className="px-4 py-3.5 text-right font-semibold text-slate-900">
                         {summary.totalUnidadesEnviadas}
@@ -888,16 +953,18 @@ export default function DashboardPage() {
                             href={`/transferencias/${t.id}`}
                             className="inline-flex h-9 items-center rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800"
                           >
-                            {isMaster ? "Detalhes" : "Separar / Editar"}
+                            {getPrimaryButtonLabel(t.status)}
                           </Link>
-                          <Link
-                            href={`/transferencias/${t.id}/imprimir`}
-                            title="Imprimir Romaneio 80mm"
-                            className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            <Printer className="h-3.5 w-3.5" />
-                            80mm
-                          </Link>
+                          {showPrint && (
+                            <Link
+                              href={`/transferencias/${t.id}/imprimir`}
+                              title="Imprimir Romaneio 80mm"
+                              className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              <Printer className="h-3.5 w-3.5" />
+                              80mm
+                            </Link>
+                          )}
                           {isMaster && (
                             <button
                               type="button"
