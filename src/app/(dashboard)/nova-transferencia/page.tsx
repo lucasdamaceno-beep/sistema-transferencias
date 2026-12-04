@@ -84,7 +84,10 @@ function NovaTransferenciaContent() {
   );
 
   const destinationOptions = useMemo(
-    () => activeStores.filter((s) => s.id !== activeOriginId),
+    () =>
+      sortStoresByDisplayOrder(
+        activeStores.filter((s) => s.id !== activeOriginId)
+      ),
     [activeStores, activeOriginId]
   );
 
@@ -802,10 +805,6 @@ function NovaTransferenciaContent() {
                 {destinationOptions.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.sigla}
-                    {s.nome_exibicao !== `Loja ${s.sigla}` &&
-                    s.nome_exibicao !== s.sigla
-                      ? ` (${s.nome_exibicao})`
-                      : ""}
                   </option>
                 ))}
               </select>

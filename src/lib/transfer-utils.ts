@@ -79,7 +79,7 @@ export const STORE_DISPLAY_ORDER = [
   "ER COB",
 ] as const;
 
-export type StoreColorGroupKey = "itapetininga" | "itapeva" | "regiao" | "er";
+export type StoreColorGroupKey = "grupo1" | "grupo2" | "grupo3" | "er";
 
 export interface StoreColorStyle {
   group: StoreColorGroupKey;
@@ -92,50 +92,50 @@ export interface StoreColorStyle {
 }
 
 const STORE_COLOR_STYLES: Record<StoreColorGroupKey, StoreColorStyle> = {
-  itapetininga: {
-    group: "itapetininga",
-    groupLabel: "Itapetininga",
+  grupo1: {
+    group: "grupo1",
+    groupLabel: "ITA · SHO · IVA",
     dotClass: "bg-sky-500",
     idleClass:
-      "border-sky-200 bg-sky-50/70 text-sky-900 hover:border-sky-400 hover:bg-sky-100/80",
+      "border-sky-300 bg-sky-50 text-sky-900 hover:border-sky-500 hover:bg-sky-100",
     hasItemsClass:
-      "border-sky-400 bg-sky-100 text-sky-950 ring-1 ring-sky-300",
+      "border-sky-500 bg-sky-100 text-sky-950 ring-1 ring-sky-400",
     selectedClass:
       "border-sky-700 bg-sky-700 text-white shadow-sm ring-2 ring-sky-700/25",
     badgeIdleClass: "bg-sky-600 text-white",
   },
-  itapeva: {
-    group: "itapeva",
-    groupLabel: "Itapeva",
+  grupo2: {
+    group: "grupo2",
+    groupLabel: "COB · IRE · PAB",
     dotClass: "bg-emerald-500",
     idleClass:
-      "border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:border-emerald-400 hover:bg-emerald-100/80",
+      "border-emerald-300 bg-emerald-50 text-emerald-900 hover:border-emerald-500 hover:bg-emerald-100",
     hasItemsClass:
-      "border-emerald-400 bg-emerald-100 text-emerald-950 ring-1 ring-emerald-300",
+      "border-emerald-500 bg-emerald-100 text-emerald-950 ring-1 ring-emerald-400",
     selectedClass:
       "border-emerald-700 bg-emerald-700 text-white shadow-sm ring-2 ring-emerald-700/25",
     badgeIdleClass: "bg-emerald-600 text-white",
   },
-  regiao: {
-    group: "regiao",
-    groupLabel: "Região",
+  grupo3: {
+    group: "grupo3",
+    groupLabel: "MAX · API · ANG",
     dotClass: "bg-amber-500",
     idleClass:
-      "border-amber-200 bg-amber-50/70 text-amber-900 hover:border-amber-400 hover:bg-amber-100/80",
+      "border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-500 hover:bg-amber-100",
     hasItemsClass:
-      "border-amber-400 bg-amber-100 text-amber-950 ring-1 ring-amber-300",
+      "border-amber-500 bg-amber-100 text-amber-950 ring-1 ring-amber-400",
     selectedClass:
       "border-amber-600 bg-amber-600 text-white shadow-sm ring-2 ring-amber-600/25",
     badgeIdleClass: "bg-amber-600 text-white",
   },
   er: {
     group: "er",
-    groupLabel: "ERs",
+    groupLabel: "ER ITA · ER IVA · ER COB",
     dotClass: "bg-violet-500",
     idleClass:
-      "border-violet-200 bg-violet-50/70 text-violet-900 hover:border-violet-400 hover:bg-violet-100/80",
+      "border-violet-300 bg-violet-50 text-violet-900 hover:border-violet-500 hover:bg-violet-100",
     hasItemsClass:
-      "border-violet-400 bg-violet-100 text-violet-950 ring-1 ring-violet-300",
+      "border-violet-500 bg-violet-100 text-violet-950 ring-1 ring-violet-400",
     selectedClass:
       "border-violet-700 bg-violet-700 text-white shadow-sm ring-2 ring-violet-700/25",
     badgeIdleClass: "bg-violet-600 text-white",
@@ -143,22 +143,24 @@ const STORE_COLOR_STYLES: Record<StoreColorGroupKey, StoreColorStyle> = {
 };
 
 export const STORE_COLOR_LEGEND: StoreColorStyle[] = [
-  STORE_COLOR_STYLES.itapetininga,
-  STORE_COLOR_STYLES.itapeva,
-  STORE_COLOR_STYLES.regiao,
+  STORE_COLOR_STYLES.grupo1,
+  STORE_COLOR_STYLES.grupo2,
+  STORE_COLOR_STYLES.grupo3,
   STORE_COLOR_STYLES.er,
 ];
 
 export function getStoreColorStyle(sigla: string): StoreColorStyle {
   const s = sigla.trim().toUpperCase();
-  if (s.startsWith("ER")) return STORE_COLOR_STYLES.er;
-  if (s === "ITA" || s === "SHO" || s === "PAB") {
-    return STORE_COLOR_STYLES.itapetininga;
+  if (s === "ITA" || s === "SHO" || s === "IVA") {
+    return STORE_COLOR_STYLES.grupo1;
   }
-  if (s === "IVA" || s === "MAX") {
-    return STORE_COLOR_STYLES.itapeva;
+  if (s === "COB" || s === "IRE" || s === "PAB") {
+    return STORE_COLOR_STYLES.grupo2;
   }
-  return STORE_COLOR_STYLES.regiao;
+  if (s === "MAX" || s === "API" || s === "ANG") {
+    return STORE_COLOR_STYLES.grupo3;
+  }
+  return STORE_COLOR_STYLES.er;
 }
 
 export function sortStoresByDisplayOrder<T extends { sigla: string }>(

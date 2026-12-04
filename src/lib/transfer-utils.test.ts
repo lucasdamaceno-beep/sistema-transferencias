@@ -241,10 +241,21 @@ describe("transfer-utils", () => {
     const ordered = sortStoresByDisplayOrder(shuffled).map((s) => s.sigla);
     expect(ordered).toEqual([...STORE_DISPLAY_ORDER]);
 
-    expect(getStoreColorStyle("ITA").group).toBe("itapetininga");
-    expect(getStoreColorStyle("IVA").group).toBe("itapeva");
-    expect(getStoreColorStyle("COB").group).toBe("regiao");
+    expect(getStoreColorStyle("ITA").group).toBe("grupo1");
+    expect(getStoreColorStyle("SHO").group).toBe("grupo1");
+    expect(getStoreColorStyle("IVA").group).toBe("grupo1");
+
+    expect(getStoreColorStyle("COB").group).toBe("grupo2");
+    expect(getStoreColorStyle("IRE").group).toBe("grupo2");
+    expect(getStoreColorStyle("PAB").group).toBe("grupo2");
+
+    expect(getStoreColorStyle("MAX").group).toBe("grupo3");
+    expect(getStoreColorStyle("API").group).toBe("grupo3");
+    expect(getStoreColorStyle("ANG").group).toBe("grupo3");
+
     expect(getStoreColorStyle("ER ITA").group).toBe("er");
+    expect(getStoreColorStyle("ER IVA").group).toBe("er");
+    expect(getStoreColorStyle("ER COB").group).toBe("er");
   });
 
   it("calcula progresso gerencial para o Painel do Master", () => {
