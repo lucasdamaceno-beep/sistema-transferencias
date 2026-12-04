@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import { sortStoresByDisplayOrder } from "@/lib/transfer-utils";
 import type { Profile, Store } from "@/types/database";
 
 interface AuthContextValue {
@@ -74,7 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ]);
 
       if (storesRes.data) {
-        setStores(storesRes.data as Store[]);
+        setStores(sortStoresByDisplayOrder(storesRes.data as Store[]));
       }
 
       if (profileRes.error) {
@@ -103,7 +104,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .select("*")
       .order("tipo")
       .order("sigla");
-    if (data) setStores(data as Store[]);
+    if (data) setStores(sortStoresByDisplayOrder(data as Store[]));
   }, []);
 
   useEffect(() => {

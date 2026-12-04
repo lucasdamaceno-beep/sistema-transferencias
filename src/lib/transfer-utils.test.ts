@@ -2,19 +2,24 @@ import { describe, expect, it } from "vitest";
 import {
   calculateMasterProgress,
   canConfirmReceipt,
+  canEditInvoiceNumber,
   canMarkCollected,
   canPrintRomaneio,
   canReturnToEditing,
+  canStartSeparation,
   canStoreEditItems,
   formatDateBR,
   formatTransferNumber,
   getEffectiveProduct,
   getStatusTimestampPatch,
+  getStoreColorStyle,
   groupDraftLinesByDestination,
   groupMultiOriginDraftLines,
   isItemSubstituted,
   sortDraftLines,
+  sortStoresByDisplayOrder,
   STATUS_ORDER,
+  STORE_DISPLAY_ORDER,
   summarizeTransferItems,
 } from "./transfer-utils";
 import type { Transfer, TransferItem } from "@/types/database";
@@ -160,22 +165,35 @@ describe("transfer-utils", () => {
     expect(summary.hasStoreChanges).toBe(true);
   });
 
-  it("valida o novo fluxo de 4 etapas e travas estritas por etapa", () => {
+  it("valida o fluxo de 5 etapas e travas estritas por etapa (incluindo Aguardando separacao e Numero da Nota)", () => {
     expect(STATUS_ORDER).toEqual([
+      "aguardando_separacao",
       "em_separacao",
       "aguardando_coleta",
       "enviado",
       "recebido",
     ]);
 
-    // Edição pela loja: APENAS em_separacao
+    // Iniciar separação: apenas aguardando_separacao
+    expect(canStartSeparation("aguardando_separacao", true, false)).toBe(true);
+    expect(canStartSeparation("em_separacao", true, false)).toBe(false);
+
+    // Edição de produtos pela loja: APENAS em_separacao
+    expect(canStoreEditItems("aguardando_separacao", true, false)).toBe(false);
     expect(canStoreEditItems("em_separacao", true, false)).toBe(true);
     expect(canStoreEditItems("aguardando_coleta", true, false)).toBe(false);
     expect(canStoreEditItems("enviado", true, false)).toBe(false);
     expect(canStoreEditItems("recebido", true, false)).toBe(false);
     expect(canStoreEditItems("em_separacao", false, false)).toBe(false);
 
+    // Edição do Número da Nota: liberada em em_separacao e aguardando_coleta
+    expect(canEditInvoiceNumber("aguardando_separacao", true, false)).toBe(false);
+    expect(canEditInvoiceNumber("em_separacao", true, false)).toBe(true);
+    expect(canEditInvoiceNumber("aguardando_coleta", true, false)).toBe(true);
+    expect(canEditInvoiceNumber("enviado", true, false)).toBe(false);
+
     // Impressão: EXCLUSIVA em aguardando_coleta
+    expect(canPrintRomaneio("aguardando_separacao")).toBe(false);
     expect(canPrintRomaneio("em_separacao")).toBe(false);
     expect(canPrintRomaneio("aguardando_coleta")).toBe(true);
     expect(canPrintRomaneio("enviado")).toBe(false);
@@ -203,6 +221,30 @@ describe("transfer-utils", () => {
     ).toEqual({
       received_at: "2026-12-04T15:00:00Z",
     });
+  });
+
+  it("ordena lojas exatamente na ordem solicitada e agrupa cores", () => {
+    const shuffled = [
+      { sigla: "ER COB" },
+      { sigla: "ANG" },
+      { sigla: "SHO" },
+      { sigla: "ER ITA" },
+      { sigla: "ITA" },
+      { sigla: "MAX" },
+      { sigla: "IVA" },
+      { sigla: "PAB" },
+      { sigla: "COB" },
+      { sigla: "IRE" },
+      { sigla: "API" },
+      { sigla: "ER IVA" },
+    ];
+    const ordered = sortStoresByDisplayOrder(shuffled).map((s) => s.sigla);
+    expect(ordered).toEqual([...STORE_DISPLAY_ORDER]);
+
+    expect(getStoreColorStyle("ITA").group).toBe("itapetininga");
+    expect(getStoreColorStyle("IVA").group).toBe("itapeva");
+    expect(getStoreColorStyle("COB").group).toBe("regiao");
+    expect(getStoreColorStyle("ER ITA").group).toBe("er");
   });
 
   it("calcula progresso gerencial para o Painel do Master", () => {

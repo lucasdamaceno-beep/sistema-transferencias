@@ -237,10 +237,29 @@ export default function PainelMasterPage() {
                     className="bg-amber-400 transition-all"
                   />
                 )}
+                {metrics.aguardandoSeparacao > 0 && (
+                  <div
+                    style={{
+                      width: `${
+                        (metrics.aguardandoSeparacao / metrics.total) * 100
+                      }%`,
+                    }}
+                    title={`Aguardando separação: ${metrics.aguardandoSeparacao}`}
+                    className="bg-rose-400 transition-all"
+                  />
+                )}
               </div>
             )}
 
-            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              <div className="rounded-xl bg-rose-50 p-3">
+                <p className="text-[11px] font-semibold text-rose-800">
+                  Aguard. separação
+                </p>
+                <p className="mt-1 text-2xl font-extrabold text-rose-950">
+                  {metrics.aguardandoSeparacao}
+                </p>
+              </div>
               <div className="rounded-xl bg-amber-50 p-3">
                 <p className="text-[11px] font-semibold text-amber-800">
                   Em separação
@@ -273,7 +292,7 @@ export default function PainelMasterPage() {
                   {metrics.recebido}
                 </p>
               </div>
-              <div className="col-span-2 rounded-xl bg-orange-50 p-3 sm:col-span-1">
+              <div className="rounded-xl bg-orange-50 p-3">
                 <p className="text-[11px] font-semibold text-orange-800">
                   Alteradas pela loja
                 </p>
@@ -326,7 +345,13 @@ export default function PainelMasterPage() {
 
                       <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-600">
                         <span>
-                          Separação: <strong>{row.emSeparacao}</strong>
+                          Aguard. separação:{" "}
+                          <strong className="text-rose-700">
+                            {row.aguardandoSeparacao}
+                          </strong>
+                        </span>
+                        <span>
+                          Em separação: <strong>{row.emSeparacao}</strong>
                         </span>
                         <span>
                           Aguard. coleta: <strong>{row.aguardandoColeta}</strong>

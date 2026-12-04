@@ -42,6 +42,7 @@ export interface TransferSummary {
 
 export interface MasterProgressMetrics {
   total: number;
+  aguardandoSeparacao: number;
   emSeparacao: number;
   aguardandoColeta: number;
   enviado: number;
@@ -54,12 +55,124 @@ export interface MasterProgressMetrics {
     storeId: string;
     sigla: string;
     total: number;
+    aguardandoSeparacao: number;
     emSeparacao: number;
     aguardandoColeta: number;
     enviado: number;
     recebido: number;
     alteradas: number;
   }>;
+}
+
+export const STORE_DISPLAY_ORDER = [
+  "ITA",
+  "SHO",
+  "IVA",
+  "COB",
+  "IRE",
+  "PAB",
+  "MAX",
+  "API",
+  "ANG",
+  "ER ITA",
+  "ER IVA",
+  "ER COB",
+] as const;
+
+export type StoreColorGroupKey = "itapetininga" | "itapeva" | "regiao" | "er";
+
+export interface StoreColorStyle {
+  group: StoreColorGroupKey;
+  groupLabel: string;
+  dotClass: string;
+  idleClass: string;
+  hasItemsClass: string;
+  selectedClass: string;
+  badgeIdleClass: string;
+}
+
+const STORE_COLOR_STYLES: Record<StoreColorGroupKey, StoreColorStyle> = {
+  itapetininga: {
+    group: "itapetininga",
+    groupLabel: "Itapetininga",
+    dotClass: "bg-sky-500",
+    idleClass:
+      "border-sky-200 bg-sky-50/70 text-sky-900 hover:border-sky-400 hover:bg-sky-100/80",
+    hasItemsClass:
+      "border-sky-400 bg-sky-100 text-sky-950 ring-1 ring-sky-300",
+    selectedClass:
+      "border-sky-700 bg-sky-700 text-white shadow-sm ring-2 ring-sky-700/25",
+    badgeIdleClass: "bg-sky-600 text-white",
+  },
+  itapeva: {
+    group: "itapeva",
+    groupLabel: "Itapeva",
+    dotClass: "bg-emerald-500",
+    idleClass:
+      "border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:border-emerald-400 hover:bg-emerald-100/80",
+    hasItemsClass:
+      "border-emerald-400 bg-emerald-100 text-emerald-950 ring-1 ring-emerald-300",
+    selectedClass:
+      "border-emerald-700 bg-emerald-700 text-white shadow-sm ring-2 ring-emerald-700/25",
+    badgeIdleClass: "bg-emerald-600 text-white",
+  },
+  regiao: {
+    group: "regiao",
+    groupLabel: "Região",
+    dotClass: "bg-amber-500",
+    idleClass:
+      "border-amber-200 bg-amber-50/70 text-amber-900 hover:border-amber-400 hover:bg-amber-100/80",
+    hasItemsClass:
+      "border-amber-400 bg-amber-100 text-amber-950 ring-1 ring-amber-300",
+    selectedClass:
+      "border-amber-600 bg-amber-600 text-white shadow-sm ring-2 ring-amber-600/25",
+    badgeIdleClass: "bg-amber-600 text-white",
+  },
+  er: {
+    group: "er",
+    groupLabel: "ERs",
+    dotClass: "bg-violet-500",
+    idleClass:
+      "border-violet-200 bg-violet-50/70 text-violet-900 hover:border-violet-400 hover:bg-violet-100/80",
+    hasItemsClass:
+      "border-violet-400 bg-violet-100 text-violet-950 ring-1 ring-violet-300",
+    selectedClass:
+      "border-violet-700 bg-violet-700 text-white shadow-sm ring-2 ring-violet-700/25",
+    badgeIdleClass: "bg-violet-600 text-white",
+  },
+};
+
+export const STORE_COLOR_LEGEND: StoreColorStyle[] = [
+  STORE_COLOR_STYLES.itapetininga,
+  STORE_COLOR_STYLES.itapeva,
+  STORE_COLOR_STYLES.regiao,
+  STORE_COLOR_STYLES.er,
+];
+
+export function getStoreColorStyle(sigla: string): StoreColorStyle {
+  const s = sigla.trim().toUpperCase();
+  if (s.startsWith("ER")) return STORE_COLOR_STYLES.er;
+  if (s === "ITA" || s === "SHO" || s === "PAB") {
+    return STORE_COLOR_STYLES.itapetininga;
+  }
+  if (s === "IVA" || s === "MAX") {
+    return STORE_COLOR_STYLES.itapeva;
+  }
+  return STORE_COLOR_STYLES.regiao;
+}
+
+export function sortStoresByDisplayOrder<T extends { sigla: string }>(
+  stores: T[]
+): T[] {
+  const orderMap = new Map<string, number>(
+    STORE_DISPLAY_ORDER.map((sigla, idx) => [sigla, idx])
+  );
+  return [...stores].sort((a, b) => {
+    const idxA = orderMap.get(a.sigla.trim().toUpperCase()) ?? 999;
+    const idxB = orderMap.get(b.sigla.trim().toUpperCase()) ?? 999;
+    if (idxA !== idxB) return idxA - idxB;
+    return a.sigla.localeCompare(b.sigla, "pt-BR");
+  });
 }
 
 export function isItemSubstituted(
@@ -96,6 +209,7 @@ export function getEffectiveProduct(
 }
 
 export const STATUS_ORDER: TransferStatus[] = [
+  "aguardando_separacao",
   "em_separacao",
   "aguardando_coleta",
   "enviado",
@@ -119,9 +233,16 @@ export const STATUS_META: Record<
     badgeClass: "bg-slate-100 text-slate-700 border-slate-300",
     dotClass: "bg-slate-400",
   },
+  aguardando_separacao: {
+    label: "Aguardando separação",
+    shortLabel: "Aguard. separação",
+    helperText: "Pedido enviado para a loja. Clique em Iniciar separação para começar.",
+    badgeClass: "bg-rose-50 text-rose-800 border-rose-200",
+    dotClass: "bg-rose-500",
+  },
   em_separacao: {
     label: "Em separação",
-    shortLabel: "Separação",
+    shortLabel: "Em separação",
     helperText: "Confira os produtos, ajuste quantidades se precisar e finalize.",
     badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
     dotClass: "bg-amber-500",
@@ -129,7 +250,7 @@ export const STATUS_META: Record<
   aguardando_coleta: {
     label: "Aguardando coleta",
     shortLabel: "Aguard. coleta",
-    helperText: "Imprima o romaneio 80mm e sinalize quando for coletado.",
+    helperText: "Informe o número da nota, imprima o romaneio 80mm e sinalize quando for coletado.",
     badgeClass: "bg-blue-50 text-blue-700 border-blue-200",
     dotClass: "bg-blue-600",
   },
@@ -149,15 +270,41 @@ export const STATUS_META: Record<
   },
 };
 
+export function canStartSeparation(
+  status: TransferStatus,
+  isOriginStore: boolean,
+  isMaster: boolean
+): boolean {
+  return status === "aguardando_separacao" && (isOriginStore || isMaster);
+}
+
 export function canStoreEditItems(
   status: TransferStatus,
   isOriginStore: boolean,
   isMaster: boolean
 ): boolean {
   if (isMaster) {
-    return status === "rascunho" || status === "em_separacao";
+    return (
+      status === "rascunho" ||
+      status === "aguardando_separacao" ||
+      status === "em_separacao"
+    );
   }
   return isOriginStore && status === "em_separacao";
+}
+
+export function canEditInvoiceNumber(
+  status: TransferStatus,
+  isOriginStore: boolean,
+  isMaster: boolean
+): boolean {
+  if (isMaster) {
+    return status !== "enviado" && status !== "recebido";
+  }
+  return (
+    isOriginStore &&
+    (status === "em_separacao" || status === "aguardando_coleta")
+  );
 }
 
 export function canPrintRomaneio(status: TransferStatus): boolean {
@@ -363,6 +510,7 @@ export function calculateMasterProgress(
   transfers: Transfer[]
 ): MasterProgressMetrics {
   const active = transfers.filter((t) => t.status !== "rascunho");
+  let aguardandoSeparacao = 0;
   let emSeparacao = 0;
   let aguardandoColeta = 0;
   let enviado = 0;
@@ -376,6 +524,7 @@ export function calculateMasterProgress(
       storeId: string;
       sigla: string;
       total: number;
+      aguardandoSeparacao: number;
       emSeparacao: number;
       aguardandoColeta: number;
       enviado: number;
@@ -385,6 +534,7 @@ export function calculateMasterProgress(
   >();
 
   for (const t of active) {
+    if (t.status === "aguardando_separacao") aguardandoSeparacao += 1;
     if (t.status === "em_separacao") emSeparacao += 1;
     if (t.status === "aguardando_coleta") aguardandoColeta += 1;
     if (t.status === "enviado") enviado += 1;
@@ -398,6 +548,7 @@ export function calculateMasterProgress(
       storeId: t.origin_store_id,
       sigla: t.origin_store?.sigla ?? "—",
       total: 0,
+      aguardandoSeparacao: 0,
       emSeparacao: 0,
       aguardandoColeta: 0,
       enviado: 0,
@@ -405,6 +556,7 @@ export function calculateMasterProgress(
       alteradas: 0,
     };
     entry.total += 1;
+    if (t.status === "aguardando_separacao") entry.aguardandoSeparacao += 1;
     if (t.status === "em_separacao") entry.emSeparacao += 1;
     if (t.status === "aguardando_coleta") entry.aguardandoColeta += 1;
     if (t.status === "enviado") entry.enviado += 1;
@@ -419,12 +571,13 @@ export function calculateMasterProgress(
   const percentualExpedido =
     total > 0 ? Math.round(((enviado + recebido) / total) * 100) : 0;
 
-  const porLojaOrigem = Array.from(byOriginMap.values()).sort((a, b) =>
-    a.sigla.localeCompare(b.sigla, "pt-BR")
+  const porLojaOrigem = sortStoresByDisplayOrder(
+    Array.from(byOriginMap.values())
   );
 
   return {
     total,
+    aguardandoSeparacao,
     emSeparacao,
     aguardandoColeta,
     enviado,

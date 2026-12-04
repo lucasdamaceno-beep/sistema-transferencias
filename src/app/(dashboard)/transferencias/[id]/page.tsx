@@ -19,8 +19,10 @@ import {
   Lock,
   Minus,
   PackageCheck,
+  Play,
   Plus,
   Printer,
+  Receipt,
   Repeat2,
   RotateCcw,
   Save,
@@ -40,9 +42,11 @@ import {
 } from "@/components/CollectionAndReceiptModals";
 import {
   canConfirmReceipt,
+  canEditInvoiceNumber,
   canMarkCollected,
   canPrintRomaneio,
   canReturnToEditing,
+  canStartSeparation,
   canStoreEditItems,
   formatDateBR,
   formatDateTimeBR,
@@ -79,6 +83,7 @@ export default function TransferDetailPage() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savingInvoice, setSavingInvoice] = useState(false);
   const [statusUpdating, setStatusUpdating] = useState(false);
   const [substitutingItemId, setSubstitutingItemId] = useState<string | null>(
     null
@@ -172,8 +177,14 @@ export default function TransferDetailPage() {
       transfer?.destination_store_id === profile.store_id
   );
 
+  const allowStartSeparation = transfer
+    ? canStartSeparation(transfer.status, isOriginStore, isMaster)
+    : false;
   const canEdit = transfer
     ? canStoreEditItems(transfer.status, isOriginStore, isMaster)
+    : false;
+  const allowEditInvoice = transfer
+    ? canEditInvoiceNumber(transfer.status, isOriginStore, isMaster)
     : false;
   const allowPrint = transfer ? canPrintRomaneio(transfer.status) : false;
   const allowReturnToEdit = transfer
@@ -512,6 +523,86 @@ export default function TransferDetailPage() {
     }
   }
 
+  // Salva apenas o Número da Nota (liberado inclusive em Aguardando coleta!)
+  async function handleSaveInvoiceOnly(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    if (!transfer || !allowEditInvoice) return;
+    setSavingInvoice(true);
+    setMessage(null);
+    try {
+      const supabase = createClient();
+      const cleaned = pedidoErp.trim();
+      const { error } = await supabase
+        .from("transfers")
+        .update({ pedido_erp: cleaned })
+        .eq("id", transfer.id);
+      if (error) throw new Error(error.message);
+
+      setTransfer((prev) => (prev ? { ...prev, pedido_erp: cleaned } : prev));
+      setMessage({
+        type: "success",
+        text: cleaned
+          ? `Número da Nota "${cleaned}" salvo! Ele já sairá destacado no romaneio 80mm.`
+          : "Número da Nota limpo.",
+      });
+    } catch (err) {
+      setMessage({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Erro ao salvar o Número da Nota.",
+      });
+    } finally {
+      setSavingInvoice(false);
+    }
+  }
+
+  // Avança Aguardando separação -> Em separação ("Iniciar separação")
+  async function handleStartSeparation() {
+    if (!transfer) return;
+    setStatusUpdating(true);
+    setMessage(null);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from("transfers")
+        .update({
+          status: "em_separacao",
+          ...getStatusTimestampPatch("em_separacao"),
+        })
+        .eq("id", transfer.id);
+      if (error) throw new Error(error.message);
+
+      await supabase.from("transfer_item_logs").insert({
+        transfer_id: transfer.id,
+        transfer_item_id: null,
+        product_codigo: "STATUS",
+        product_descricao: "Separação iniciada",
+        qtd_anterior: 0,
+        qtd_nova: 0,
+        acao: "status_alterado",
+        observacao: "Aguardando separação → Em separação",
+        changed_by: profile?.id ?? null,
+        changed_by_email: profile?.email ?? "",
+      });
+
+      await loadTransfer();
+      setMessage({
+        type: "success",
+        text: "Separação iniciada! Agora você pode conferir, ajustar quantidades ou substituir produtos.",
+      });
+    } catch (err) {
+      setMessage({
+        type: "error",
+        text:
+          err instanceof Error ? err.message : "Erro ao iniciar a separação.",
+      });
+    } finally {
+      setStatusUpdating(false);
+    }
+  }
+
   // Avança Em separação -> Aguardando coleta ("Finalizei a separação")
   async function handleFinishSeparation() {
     if (!transfer) return;
@@ -713,8 +804,7 @@ export default function TransferDetailPage() {
       const { error } = await supabase
         .from("transfers")
         .update({
-          status: "em_separacao",
-          ...getStatusTimestampPatch("em_separacao"),
+          status: "aguardando_separacao",
         })
         .eq("id", transfer.id);
       if (error) throw new Error(error.message);
@@ -845,21 +935,21 @@ export default function TransferDetailPage() {
           </div>
         )}
 
-        {/* Barra de Ação Principal da Etapa Atual (clara e destacada!) */}
-        <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:p-4">
+        {/* Barra de Ação Principal da Etapa Atual — alinhamento limpo e sem sobreposição */}
+        <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:p-4">
           {/* RASCUNHO ANTIGO */}
           {transfer.status === "rascunho" && (
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs font-medium text-amber-900 sm:text-sm">
-                Este pedido está em rascunho. Envie para a loja iniciar a
-                separação.
+                Este pedido está em rascunho. Envie para a loja visualizar em
+                Aguardando separação.
               </p>
               {isMaster && (
                 <button
                   type="button"
                   disabled={statusUpdating}
                   onClick={() => void handlePublishOldDraft()}
-                  className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 text-sm font-bold text-white hover:bg-slate-800"
+                  className="inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-slate-900 px-5 text-sm font-bold text-white hover:bg-slate-800"
                 >
                   <Send className="h-4 w-4" />
                   Enviar para Loja
@@ -868,36 +958,67 @@ export default function TransferDetailPage() {
             </div>
           )}
 
-          {/* ETAPA 1: EM SEPARAÇÃO */}
-          {transfer.status === "em_separacao" && (
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          {/* ETAPA 1: AGUARDANDO SEPARAÇÃO */}
+          {transfer.status === "aguardando_separacao" && (
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
               <div className="text-xs text-slate-600 sm:text-sm">
                 <p className="font-bold text-slate-900">
-                  Etapa 1: Separação dos produtos
+                  Etapa 1: Aguardando separação
                 </p>
                 <p className="mt-0.5">
-                  Ajuste a quantidade confirmada, substitua ou zere o que faltar.
-                  Quando terminar, clique no botão ao lado.
+                  Clique em <strong>Iniciar separação</strong> para liberar a
+                  conferência dos itens e avisar o Master que você já começou.
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              {allowStartSeparation && (
+                <button
+                  type="button"
+                  disabled={statusUpdating}
+                  onClick={() => void handleStartSeparation()}
+                  className="inline-flex h-11 w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-slate-900 px-6 text-sm font-extrabold text-white shadow-sm transition hover:bg-slate-800 active:scale-[0.98] disabled:opacity-50 md:w-auto"
+                >
+                  {statusUpdating ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Play className="h-4 w-4 fill-current" />
+                  )}
+                  Iniciar separação
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* ETAPA 2: EM SEPARAÇÃO */}
+          {transfer.status === "em_separacao" && (
+            <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+              <div className="text-xs text-slate-600 sm:text-sm">
+                <p className="font-bold text-slate-900">
+                  Etapa 2: Em separação
+                </p>
+                <p className="mt-0.5">
+                  Ajuste a quantidade confirmada, substitua ou zere o que faltar
+                  e finalize quando terminar.
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
                 {hasUnsavedChanges && (
-                  <>
+                  <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
                     <button
                       type="button"
                       disabled={saving}
                       onClick={handleDiscardChanges}
-                      className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      className="inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                     >
                       <Undo2 className="h-4 w-4" />
-                      Cancelar alterações
+                      Cancelar
                     </button>
                     <button
                       type="button"
                       disabled={saving}
                       onClick={() => void persistItemChanges(false)}
-                      className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-emerald-600 bg-white px-4 text-xs font-bold text-emerald-700 hover:bg-emerald-50"
+                      className="inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-600 bg-white px-4 text-xs font-bold text-emerald-700 hover:bg-emerald-50"
                     >
                       {saving ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -906,7 +1027,7 @@ export default function TransferDetailPage() {
                       )}
                       Salvar progresso
                     </button>
-                  </>
+                  </div>
                 )}
 
                 {canEdit && (
@@ -914,12 +1035,12 @@ export default function TransferDetailPage() {
                     type="button"
                     disabled={statusUpdating || saving}
                     onClick={() => void handleFinishSeparation()}
-                    className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-6 text-sm font-extrabold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-50 sm:w-auto"
+                    className="inline-flex h-11 w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-emerald-600 px-5 text-sm font-extrabold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-50 sm:w-auto"
                   >
                     {statusUpdating ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
-                      <CheckCircle2 className="h-5 w-5" />
+                      <CheckCircle2 className="h-4 w-4" />
                     )}
                     Finalizei a separação
                   </button>
@@ -928,57 +1049,95 @@ export default function TransferDetailPage() {
             </div>
           )}
 
-          {/* ETAPA 2: AGUARDANDO COLETA (edições travadas + impressão exclusiva + coletado) */}
+          {/* ETAPA 3: AGUARDANDO COLETA (edição de itens bloqueada + Número da Nota + Imprimir + Coletado) */}
           {transfer.status === "aguardando_coleta" && (
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-2.5 text-xs text-slate-600 sm:text-sm">
-                <Lock className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
-                <div>
-                  <p className="font-bold text-slate-900">
-                    Etapa 2: Aguardando coleta (edições bloqueadas)
-                  </p>
-                  <p className="mt-0.5">
-                    Imprima o romaneio 80mm para colocar na caixa e sinalize
-                    quando alguém retirar.
-                  </p>
+            <div className="space-y-3">
+              <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+                <div className="flex items-start gap-2.5 text-xs text-slate-600 sm:text-sm">
+                  <Lock className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
+                  <div>
+                    <p className="font-bold text-slate-900">
+                      Etapa 3: Aguardando coleta (itens bloqueados para edição)
+                    </p>
+                    <p className="mt-0.5">
+                      Informe o Número da Nota, imprima o romaneio 80mm e
+                      sinalize quando alguém retirar.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
+                  {allowReturnToEdit && (
+                    <button
+                      type="button"
+                      disabled={statusUpdating}
+                      onClick={() => void handleReturnToEditing()}
+                      className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      <Undo2 className="h-4 w-4" />
+                      Voltar para edição
+                    </button>
+                  )}
+
+                  {allowPrint && (
+                    <Link
+                      href={`/transferencias/${transfer.id}/imprimir`}
+                      className="inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-slate-900 px-4 text-xs font-bold text-white shadow-sm hover:bg-slate-800 sm:text-sm"
+                    >
+                      <Printer className="h-4 w-4" />
+                      Imprimir Romaneio (80mm)
+                    </Link>
+                  )}
+
+                  {allowMarkCollected && (
+                    <button
+                      type="button"
+                      disabled={statusUpdating}
+                      onClick={() => setShowCollectModal(true)}
+                      className="inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-indigo-600 px-4 text-xs font-extrabold text-white shadow-sm hover:bg-indigo-700 sm:text-sm"
+                    >
+                      <Truck className="h-4 w-4" />
+                      Sinalizar Coletado
+                    </button>
+                  )}
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {allowReturnToEdit && (
+              {/* Campo liberado para colocar/salvar o Número da Nota nesta etapa */}
+              {allowEditInvoice && (
+                <form
+                  onSubmit={(e) => void handleSaveInvoiceOnly(e)}
+                  className="flex flex-col gap-2 border-t border-slate-200 pt-3 sm:flex-row sm:items-center"
+                >
+                  <label
+                    htmlFor="nota-coleta"
+                    className="flex items-center gap-1.5 text-xs font-bold text-slate-700 sm:shrink-0"
+                  >
+                    <Receipt className="h-4 w-4 text-slate-500" />
+                    Número da Nota:
+                  </label>
+                  <input
+                    id="nota-coleta"
+                    type="text"
+                    value={pedidoErp}
+                    onChange={(e) => setPedidoErp(e.target.value)}
+                    placeholder="Digite o número da nota para sair no romaneio..."
+                    className="h-10 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 outline-none focus:border-slate-900"
+                  />
                   <button
-                    type="button"
-                    disabled={statusUpdating}
-                    onClick={() => void handleReturnToEditing()}
-                    className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    type="submit"
+                    disabled={savingInvoice}
+                    className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-900 bg-white px-4 text-xs font-bold text-slate-900 hover:bg-slate-900 hover:text-white disabled:opacity-50"
                   >
-                    <Undo2 className="h-4 w-4" />
-                    Voltar para edição
+                    {savingInvoice ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    Salvar Nota
                   </button>
-                )}
-
-                {allowPrint && (
-                  <Link
-                    href={`/transferencias/${transfer.id}/imprimir`}
-                    className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 text-sm font-bold text-white shadow-sm hover:bg-slate-800 sm:flex-none"
-                  >
-                    <Printer className="h-4 w-4" />
-                    Imprimir Romaneio (80mm)
-                  </Link>
-                )}
-
-                {allowMarkCollected && (
-                  <button
-                    type="button"
-                    disabled={statusUpdating}
-                    onClick={() => setShowCollectModal(true)}
-                    className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-extrabold text-white shadow-sm hover:bg-indigo-700 sm:flex-none"
-                  >
-                    <Truck className="h-4 w-4" />
-                    Sinalizar Coletado
-                  </button>
-                )}
-              </div>
+                </form>
+              )}
             </div>
           )}
 
@@ -1650,10 +1809,10 @@ export default function TransferDetailPage() {
           >
             <span className="flex items-center gap-2">
               <Building2 className="h-4 w-4 text-slate-400" />
-              Dados das lojas e Nº Pedido ERP
+              Dados das lojas e Número da Nota
               {pedidoErp && (
                 <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-700">
-                  Pedido: {pedidoErp}
+                  Nota: {pedidoErp}
                 </span>
               )}
             </span>
@@ -1706,17 +1865,29 @@ export default function TransferDetailPage() {
                   htmlFor="pedido-erp"
                   className="block font-bold uppercase text-slate-400"
                 >
-                  Nº Pedido ERP (opcional no romaneio)
+                  Número da Nota (sai em destaque no romaneio)
                 </label>
-                <input
-                  id="pedido-erp"
-                  type="text"
-                  disabled={!canEdit}
-                  value={pedidoErp}
-                  onChange={(e) => setPedidoErp(e.target.value)}
-                  placeholder="Ex: 458912"
-                  className="mt-2 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
-                />
+                <div className="mt-2 flex gap-2">
+                  <input
+                    id="pedido-erp"
+                    type="text"
+                    disabled={!allowEditInvoice}
+                    value={pedidoErp}
+                    onChange={(e) => setPedidoErp(e.target.value)}
+                    placeholder="Ex: 458912"
+                    className="h-10 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
+                  />
+                  {allowEditInvoice && (
+                    <button
+                      type="button"
+                      disabled={savingInvoice}
+                      onClick={() => void handleSaveInvoiceOnly()}
+                      className="inline-flex h-10 items-center gap-1 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      Salvar
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -1749,9 +1920,15 @@ export default function TransferDetailPage() {
                 </div>
                 <dl className="space-y-2 rounded-xl bg-slate-50 p-3 text-xs">
                   <div className="flex justify-between">
-                    <dt className="text-slate-500">Enviado para separação:</dt>
+                    <dt className="text-slate-500">Enviado pelo Master:</dt>
                     <dd className="font-semibold text-slate-800">
                       {formatDateTimeBR(transfer.created_at)}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-slate-500">Iniciou separação:</dt>
+                    <dd className="font-semibold text-slate-800">
+                      {formatDateTimeBR(transfer.started_separating_at)}
                     </dd>
                   </div>
                   <div className="flex justify-between">
@@ -1903,6 +2080,22 @@ export default function TransferDetailPage() {
 
       {/* Barra Fixa Mobile — sempre mostra a ação certa da etapa atual */}
       <div className="fixed inset-x-0 bottom-16 z-20 border-t border-slate-200 bg-white/95 p-3 shadow-lg backdrop-blur sm:hidden">
+        {transfer.status === "aguardando_separacao" && allowStartSeparation && (
+          <button
+            type="button"
+            disabled={statusUpdating}
+            onClick={() => void handleStartSeparation()}
+            className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 text-sm font-extrabold text-white shadow-sm active:scale-[0.98]"
+          >
+            {statusUpdating ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Play className="h-4 w-4 fill-current" />
+            )}
+            Iniciar separação
+          </button>
+        )}
+
         {transfer.status === "em_separacao" && canEdit && (
           <div className="flex items-center gap-2">
             {hasUnsavedChanges && (

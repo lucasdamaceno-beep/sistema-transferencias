@@ -4,6 +4,7 @@ export type StoreTipo = "loja" | "er";
 
 export type TransferStatus =
   | "rascunho"
+  | "aguardando_separacao"
   | "em_separacao"
   | "aguardando_coleta"
   | "enviado"

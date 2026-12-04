@@ -61,9 +61,12 @@ export default function LoginPage() {
             <ArrowLeftRight className="h-7 w-7" />
           </div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-            Transferências • Lojas &amp; ERs
+            Sistema de Transferência
           </h1>
-          <p className="mt-1 text-sm text-slate-500">
+          <p className="mt-0.5 text-sm font-bold text-slate-700">
+            CP Korinthos
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
             Acesse com sua conta Master ou da sua Loja / ER
           </p>
         </div>
@@ -151,7 +154,7 @@ export default function LoginPage() {
         </form>
 
         <p className="mt-6 text-center text-xs text-slate-400">
-          Korinthos &amp; Paris • Controle de Transferências
+          Sistema de Transferência - CP Korinthos
         </p>
       </div>
     </div>

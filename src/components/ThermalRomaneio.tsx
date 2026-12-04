@@ -39,20 +39,20 @@ export function ThermalRomaneio({
         pageBreakAfter ? "thermal-sheet-break" : ""
       }`}
     >
-      {/* Cabeçalho */}
-      <div className="border-b-2 border-black pb-2 text-center">
+      {/* Cabeçalho — Pedido de Transferência em menor destaque */}
+      <div className="border-b-2 border-black pb-1.5 text-center">
         <p className="text-[11px] font-extrabold uppercase tracking-wider">
-          ROMANEIO DE TRANSFERÊNCIA
+          CP KORINTHOS • TRANSFERÊNCIA
         </p>
-        <div className="mt-1 flex items-center justify-between text-[11px] font-bold">
-          <span className="thermal-mono text-[13px] font-black">
-            Nº {formatTransferNumber(transfer.numero)}
+        <p className="mt-0.5 text-[9px] font-semibold">
+          Pedido de Transferência:{" "}
+          <span className="thermal-mono font-bold">
+            #{formatTransferNumber(transfer.numero)}
           </span>
-          <span className="uppercase">
-            {STATUS_META[transfer.status]?.shortLabel ?? transfer.status}
-          </span>
-        </div>
-        <p className="mt-0.5 text-[9px]">
+          {" • "}
+          {STATUS_META[transfer.status]?.shortLabel ?? transfer.status}
+        </p>
+        <p className="mt-0.5 text-[8.5px]">
           Emissão: {printedNow}
           {transfer.print_count > 0 ? ` • ${transfer.print_count + 1}ª VIA` : ""}
         </p>
@@ -120,31 +120,37 @@ export function ThermalRomaneio({
         )}
       </div>
 
-      {/* Metadados do Pedido */}
-      <div className="mt-1.5 grid grid-cols-2 gap-x-2 gap-y-1 border-b border-dashed border-black pb-2 text-[10px]">
-        <div>
-          <span className="font-bold">DATA PEDIDO: </span>
-          <span className="thermal-mono font-bold">
-            {formatDateBR(transfer.order_date)}
-          </span>
+      {/* NÚMERO DA NOTA em destaque principal + Data e Total */}
+      <div className="mt-2 border-b border-dashed border-black pb-2">
+        <div className="rounded border-2 border-black px-2 py-1.5 text-center">
+          <p className="text-[9px] font-extrabold uppercase tracking-wider">
+            NÚMERO DA NOTA
+          </p>
+          <p className="thermal-mono mt-0.5 text-[16px] font-black tracking-wide">
+            {transfer.pedido_erp ? transfer.pedido_erp : "__________________"}
+          </p>
         </div>
-        <div className="text-right">
-          <span className="font-bold">TOTAL UN.: </span>
-          <span className="thermal-mono text-[12px] font-black">
-            {summary.totalUnidadesEnviadas}
-          </span>
+
+        <div className="mt-1.5 flex items-baseline justify-between text-[10px]">
+          <div>
+            <span className="font-bold">DATA: </span>
+            <span className="thermal-mono font-bold">
+              {formatDateBR(transfer.order_date)}
+            </span>
+          </div>
+          <div>
+            <span className="font-bold">TOTAL UN.: </span>
+            <span className="thermal-mono text-[12px] font-black">
+              {summary.totalUnidadesEnviadas}
+            </span>
+          </div>
         </div>
-        <div className="col-span-2">
-          <span className="font-bold">PEDIDO ERP: </span>
-          <span className="thermal-mono">
-            {transfer.pedido_erp ? transfer.pedido_erp : "_____________________"}
-          </span>
-        </div>
+
         {transfer.observacao_master && (
-          <div className="col-span-2 text-[9px]">
+          <p className="mt-1 text-[9px]">
             <span className="font-bold">OBS: </span>
             {transfer.observacao_master}
-          </div>
+          </p>
         )}
       </div>
 
@@ -175,7 +181,7 @@ export function ThermalRomaneio({
                     </span>
                     {changed && (
                       <span className="text-[8.5px] font-bold">
-                        (ped:{item.qtd_solicitada})
+                        (sol:{item.qtd_solicitada})
                       </span>
                     )}
                     <p className="mt-0.5 break-words text-[10px] font-semibold">
@@ -205,7 +211,7 @@ export function ThermalRomaneio({
       {/* Resumo Total */}
       <div className="mt-1.5 border-y-2 border-black py-1.5 text-[10.5px] font-black">
         <div className="flex justify-between">
-          <span>ITENS (SKUs): {summary.totalSkusAtivos}</span>
+          <span>PRODUTOS: {summary.totalSkusAtivos}</span>
           <span>TOTAL UNID.: {summary.totalUnidadesEnviadas}</span>
         </div>
       </div>
@@ -218,8 +224,9 @@ export function ThermalRomaneio({
           </p>
           {zeroedItems.map((z) => (
             <p key={z.id} className="mt-0.5 leading-tight">
-              • <span className="thermal-mono font-bold">{z.product_codigo}</span>{" "}
-              {z.product_descricao} (ped: {z.qtd_solicitada})
+              •{" "}
+              <span className="thermal-mono font-bold">{z.product_codigo}</span>{" "}
+              {z.product_descricao} (sol: {z.qtd_solicitada})
               {z.observacao_loja ? ` — ${z.observacao_loja}` : ""}
             </p>
           ))}

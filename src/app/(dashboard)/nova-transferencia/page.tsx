@@ -20,9 +20,12 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/components/AuthProvider";
 import {
+  getStoreColorStyle,
   getTodayIsoLocal,
   groupMultiOriginDraftLines,
   sortDraftLines,
+  sortStoresByDisplayOrder,
+  STORE_COLOR_LEGEND,
   type DraftSortMode,
 } from "@/lib/transfer-utils";
 import type { Product, TransferDraft, UnifiedDraftItem } from "@/types/database";
@@ -66,7 +69,7 @@ function NovaTransferenciaContent() {
   const qtyRef = useRef<HTMLInputElement>(null);
 
   const activeStores = useMemo(
-    () => stores.filter((s) => s.ativo),
+    () => sortStoresByDisplayOrder(stores.filter((s) => s.ativo)),
     [stores]
   );
 
@@ -468,8 +471,7 @@ function NovaTransferenciaContent() {
             destination_store_id: batch.destination_store_id,
             order_date: orderDate,
             observacao_master: observacaoMaster.trim(),
-            status: "em_separacao",
-            started_separating_at: new Date().toISOString(),
+            status: "aguardando_separacao",
             has_store_changes: false,
             created_by: profile?.id ?? null,
             created_by_email: profile?.email ?? "",
@@ -617,12 +619,22 @@ function NovaTransferenciaContent() {
           </div>
         </div>
 
-        {/* Abas de Todas as Lojas / ERs (Origem) */}
+        {/* Abas de Todas as Lojas / ERs (Origem) — ordem fixa, cores agrupadas e botões do mesmo tamanho */}
         <div className="mt-4 border-t border-slate-100 pt-4">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
-              Abas de Loja Origem (DE) — clique para alternar sem perder itens
-            </span>
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                Abas de Loja Origem (DE)
+              </span>
+              <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-semibold text-slate-500">
+                {STORE_COLOR_LEGEND.map((item) => (
+                  <span key={item.group} className="inline-flex items-center gap-1">
+                    <span className={`h-2 w-2 rounded-full ${item.dotClass}`} />
+                    {item.groupLabel}
+                  </span>
+                ))}
+              </div>
+            </div>
             <span className="text-xs font-semibold text-slate-500">
               {countsByOrigin.size} loja(s) com itens •{" "}
               <strong className="text-slate-900">
@@ -632,30 +644,32 @@ function NovaTransferenciaContent() {
             </span>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-12">
             {activeStores.map((store) => {
               const isSelected = store.id === activeOriginId;
               const stats = countsByOrigin.get(store.id);
+              const color = getStoreColorStyle(store.sigla);
+
               return (
                 <button
                   key={store.id}
                   type="button"
                   onClick={() => setActiveOriginId(store.id)}
-                  className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition active:scale-[0.98] ${
+                  className={`relative flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-extrabold transition active:scale-[0.98] ${
                     isSelected
-                      ? "border-slate-900 bg-slate-900 text-white shadow-sm"
+                      ? color.selectedClass
                       : stats
-                      ? "border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
-                      : "border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 hover:bg-white"
+                      ? color.hasItemsClass
+                      : color.idleClass
                   }`}
                 >
-                  <span>{store.sigla}</span>
+                  <span className="truncate">{store.sigla}</span>
                   {stats && (
                     <span
-                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                      className={`inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-extrabold ${
                         isSelected
                           ? "bg-white text-slate-900"
-                          : "bg-emerald-600 text-white"
+                          : color.badgeIdleClass
                       }`}
                     >
                       {stats.skus}

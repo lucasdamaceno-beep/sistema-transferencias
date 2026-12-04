@@ -5,9 +5,12 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
+  CheckCircle2,
   Loader2,
   Lock,
   Printer,
+  Receipt,
+  Save,
   Truck,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -35,6 +38,9 @@ export default function PrintTransferPage() {
   const [showZeroed, setShowZeroed] = useState(false);
   const [showCollectModal, setShowCollectModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [invoiceNumber, setInvoiceNumber] = useState("");
+  const [savingInvoice, setSavingInvoice] = useState(false);
+  const [invoiceSavedToast, setInvoiceSavedToast] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!params?.id) return;
@@ -61,7 +67,11 @@ export default function PrintTransferPage() {
           .order("product_codigo", { ascending: true }),
       ]);
 
-      if (trRes.data) setTransfer(trRes.data as Transfer);
+      if (trRes.data) {
+        const t = trRes.data as Transfer;
+        setTransfer(t);
+        setInvoiceNumber(t.pedido_erp ?? "");
+      }
       if (itemsRes.data) setItems(itemsRes.data as TransferItem[]);
     } finally {
       setLoading(false);
@@ -71,6 +81,28 @@ export default function PrintTransferPage() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  async function handleSaveInvoice(e: React.FormEvent) {
+    e.preventDefault();
+    if (!transfer) return;
+    setSavingInvoice(true);
+    setInvoiceSavedToast(false);
+    try {
+      const supabase = createClient();
+      const cleaned = invoiceNumber.trim();
+      const { error } = await supabase
+        .from("transfers")
+        .update({ pedido_erp: cleaned })
+        .eq("id", transfer.id);
+      if (!error) {
+        setTransfer((prev) => (prev ? { ...prev, pedido_erp: cleaned } : prev));
+        setInvoiceSavedToast(true);
+        setTimeout(() => setInvoiceSavedToast(false), 2500);
+      }
+    } finally {
+      setSavingInvoice(false);
+    }
+  }
 
   async function handlePrint() {
     if (!transfer || !canPrintRomaneio(transfer.status)) return;
@@ -236,25 +268,66 @@ export default function PrintTransferPage() {
           </div>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-slate-100 pt-3 text-xs font-medium text-slate-700">
-          <label className="inline-flex cursor-pointer items-center gap-2">
+        <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-3 sm:flex-row sm:items-center sm:justify-between">
+          <form
+            onSubmit={(e) => void handleSaveInvoice(e)}
+            className="flex flex-1 flex-wrap items-center gap-2"
+          >
+            <label
+              htmlFor="print-nota"
+              className="flex items-center gap-1.5 text-xs font-bold text-slate-700"
+            >
+              <Receipt className="h-4 w-4 text-slate-500" />
+              Número da Nota:
+            </label>
             <input
-              type="checkbox"
-              checked={showAddress}
-              onChange={(e) => setShowAddress(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300"
+              id="print-nota"
+              type="text"
+              value={invoiceNumber}
+              onChange={(e) => setInvoiceNumber(e.target.value)}
+              placeholder="Digite o nº da nota..."
+              className="h-9 w-44 rounded-lg border border-slate-300 px-2.5 text-xs font-bold text-slate-900"
             />
-            Incluir endereço/CNPJ da loja destino
-          </label>
-          <label className="inline-flex cursor-pointer items-center gap-2">
-            <input
-              type="checkbox"
-              checked={showZeroed}
-              onChange={(e) => setShowZeroed(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300"
-            />
-            Listar itens zerados no rodapé
-          </label>
+            <button
+              type="submit"
+              disabled={savingInvoice}
+              className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-900 bg-white px-3 text-xs font-bold text-slate-900 hover:bg-slate-900 hover:text-white disabled:opacity-50"
+            >
+              {savingInvoice ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Save className="h-3.5 w-3.5" />
+              )}
+              Salvar Nota
+            </button>
+            {invoiceSavedToast && (
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Salvo!
+              </span>
+            )}
+          </form>
+
+          <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-slate-700">
+            <label className="inline-flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={showAddress}
+                onChange={(e) => setShowAddress(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              Endereço/CNPJ destino
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={showZeroed}
+                onChange={(e) => setShowZeroed(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              Itens zerados
+            </label>
+          </div>
         </div>
       </div>
 

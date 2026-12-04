@@ -169,6 +169,7 @@ export default function HomePage() {
 
   const counts = useMemo(() => {
     const base = {
+      aguardando_separacao: 0,
       em_separacao: 0,
       aguardando_coleta: 0,
       enviado: 0,
@@ -176,6 +177,7 @@ export default function HomePage() {
       alteradas: 0,
     };
     for (const t of transfers) {
+      if (t.status === "aguardando_separacao") base.aguardando_separacao += 1;
       if (t.status === "em_separacao") base.em_separacao += 1;
       if (t.status === "aguardando_coleta") base.aguardando_coleta += 1;
       if (t.status === "enviado") base.enviado += 1;
@@ -287,8 +289,9 @@ export default function HomePage() {
 
   function getPrimaryButtonLabel(status: TransferStatus): string {
     if (isMaster) return "Ver detalhes";
-    if (status === "em_separacao") return "Separar produtos";
-    if (status === "aguardando_coleta") return "Imprimir / Coletar";
+    if (status === "aguardando_separacao") return "Iniciar separação";
+    if (status === "em_separacao") return "Continuar separação";
+    if (status === "aguardando_coleta") return "Nota / Imprimir / Coletar";
     return "Ver detalhes";
   }
 
@@ -461,8 +464,8 @@ export default function HomePage() {
         </section>
       )}
 
-      {/* Cards de Status (4 etapas + Alteradas pela loja) */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+      {/* Cards de Status (5 etapas + Alteradas pela loja) */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
         {STATUS_ORDER.map((statusKey) => {
           const meta = STATUS_META[statusKey];
           const active = statusFilter === statusKey && !onlyChanges;
@@ -505,7 +508,7 @@ export default function HomePage() {
             setStatusFilter("");
             setOnlyChanges((prev) => !prev);
           }}
-          className={`col-span-2 flex flex-col items-start rounded-2xl border p-3.5 text-left transition active:scale-[0.98] sm:col-span-1 ${
+          className={`flex flex-col items-start rounded-2xl border p-3.5 text-left transition active:scale-[0.98] ${
             onlyChanges
               ? "border-orange-600 bg-orange-600 text-white shadow-sm"
               : counts.alteradas > 0

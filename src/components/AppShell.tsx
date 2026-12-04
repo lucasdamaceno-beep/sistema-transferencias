@@ -13,6 +13,8 @@ import {
   Loader2,
   LogOut,
   PackageCheck,
+  PanelLeftClose,
+  PanelLeftOpen,
   PlusCircle,
   Users,
 } from "lucide-react";
@@ -79,15 +81,38 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
+const SIDEBAR_STORAGE_KEY = "cp_korinthos_sidebar_hidden";
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { profile, loading, error, isMaster, signOut } = useAuth();
   const [incomingCount, setIncomingCount] = useState(0);
+  const [sidebarHidden, setSidebarHidden] = useState(false);
 
   const isPrintRoute =
     pathname.includes("/imprimir") || pathname.startsWith("/imprimir-lote");
 
-  // Contador em tempo real de transferências chegando para a loja (badge em "Receber")
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+      if (saved === "1") setSidebarHidden(true);
+    } catch {
+      // ignora se localStorage não estiver disponível
+    }
+  }, []);
+
+  function toggleSidebar() {
+    setSidebarHidden((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // noop
+      }
+      return next;
+    });
+  }
+
   useEffect(() => {
     if (isMaster || !profile?.store_id) return;
 
@@ -167,7 +192,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     return !isMaster;
   });
 
-  // No celular, para o Master caber sem apertar, exibimos os 5 atalhos principais na barra inferior
   const mobileNav = isMaster
     ? visibleNav.filter((item) =>
         ["/", "/painel", "/nova-transferencia", "/catalogo", "/lojas"].includes(
@@ -184,77 +208,155 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 lg:flex-row">
-      {/* Sidebar Desktop */}
-      <aside className="no-print hidden lg:fixed lg:inset-y-0 lg:flex lg:w-64 lg:flex-col lg:border-r lg:border-slate-200 lg:bg-slate-900 lg:text-white">
-        <div className="flex h-16 items-center gap-3 border-b border-slate-800 px-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10">
-            <ArrowLeftRight className="h-5 w-5 text-white" />
+      {/* Sidebar Desktop (recolhível com 1 clique) */}
+      {!sidebarHidden && (
+        <aside className="no-print hidden lg:fixed lg:inset-y-0 lg:flex lg:w-60 lg:flex-col lg:border-r lg:border-slate-200 lg:bg-slate-900 lg:text-white">
+          <div className="flex h-16 items-center justify-between gap-2 border-b border-slate-800 px-4">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/10">
+                <ArrowLeftRight className="h-4 w-4 text-white" />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-extrabold tracking-tight text-white">
+                  Sistema de Transferência
+                </p>
+                <p className="truncate text-[11px] font-semibold text-emerald-300">
+                  CP Korinthos
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              title="Esconder menu"
+              aria-label="Esconder menu"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-300 transition hover:bg-white/10 hover:text-white"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
           </div>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-bold tracking-tight">
-              Transferências
+
+          <div className="border-b border-slate-800 px-4 py-3">
+            <span className="inline-flex items-center rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-emerald-300">
+              {badgeText}
+            </span>
+            <p className="mt-1 truncate text-xs text-slate-300">
+              {profile.nome || profile.email}
             </p>
-            <p className="truncate text-[11px] text-slate-400">Lojas &amp; ERs</p>
           </div>
-        </div>
 
-        <div className="border-b border-slate-800 px-5 py-3.5">
-          <span className="inline-flex items-center rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-emerald-300">
-            {badgeText}
-          </span>
-          <p className="mt-1.5 truncate text-xs text-slate-300">
-            {profile.nome || profile.email}
-          </p>
-        </div>
+          <nav className="flex-1 space-y-1 px-3 py-3">
+            {visibleNav.map((item) => {
+              const Icon = item.icon;
+              const active =
+                item.href === "/"
+                  ? pathname === "/" || pathname.startsWith("/transferencias")
+                  : pathname.startsWith(item.href);
 
-        <nav className="flex-1 space-y-1 px-3 py-4">
-          {visibleNav.map((item) => {
-            const Icon = item.icon;
-            const active =
-              item.href === "/"
-                ? pathname === "/" || pathname.startsWith("/transferencias")
-                : pathname.startsWith(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+                    active
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-300 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Icon className="h-4 w-4 shrink-0" />
+                    {item.label}
+                  </span>
+                  {item.href === "/receber" && incomingCount > 0 && (
+                    <span className="rounded-full bg-emerald-500 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                      {incomingCount}
+                    </span>
+                  )}
+                </Link>
+              );
+            })}
+          </nav>
 
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
-                  active
-                    ? "bg-white text-slate-900 shadow-sm"
-                    : "text-slate-300 hover:bg-white/10 hover:text-white"
-                }`}
-              >
-                <span className="flex items-center gap-3">
-                  <Icon className="h-4 w-4 shrink-0" />
-                  {item.label}
-                </span>
-                {item.href === "/receber" && incomingCount > 0 && (
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+          <div className="space-y-1 border-t border-slate-800 p-3">
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-400 transition hover:bg-white/10 hover:text-white"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+              Esconder menu
+            </button>
+            <button
+              onClick={() => void signOut()}
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-slate-300 transition hover:bg-white/10 hover:text-white"
+            >
+              <LogOut className="h-4 w-4" />
+              Sair
+            </button>
+          </div>
+        </aside>
+      )}
+
+      {/* Barra compacta Desktop quando o menu está escondido */}
+      {sidebarHidden && !isPrintRoute && (
+        <div className="no-print sticky top-0 z-30 hidden h-12 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur lg:flex">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
+            >
+              <PanelLeftOpen className="h-4 w-4" />
+              Menu
+            </button>
+
+            <span className="text-xs font-extrabold text-slate-900">
+              Sistema de Transferência - CP Korinthos
+            </span>
+
+            <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+              {badgeText}
+            </span>
+
+            {/* Atalhos rápidos discretos mesmo com menu recolhido */}
+            <nav className="ml-2 flex items-center gap-1">
+              {visibleNav.map((item) => {
+                const active =
+                  item.href === "/"
+                    ? pathname === "/" || pathname.startsWith("/transferencias")
+                    : pathname.startsWith(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                       active
-                        ? "bg-emerald-600 text-white"
-                        : "bg-emerald-500 text-white"
+                        ? "bg-slate-900 text-white"
+                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                     }`}
                   >
-                    {incomingCount}
-                  </span>
-                )}
-              </Link>
-            );
-          })}
-        </nav>
+                    {item.shortLabel}
+                    {item.href === "/receber" && incomingCount > 0 && (
+                      <span className="rounded-full bg-emerald-600 px-1.5 text-[10px] font-extrabold text-white">
+                        {incomingCount}
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
+            </nav>
+          </div>
 
-        <div className="border-t border-slate-800 p-3">
           <button
             onClick={() => void signOut()}
-            className="flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-300 transition hover:bg-white/10 hover:text-white"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
           >
-            <LogOut className="h-4 w-4" />
+            <LogOut className="h-3.5 w-3.5" />
             Sair
           </button>
         </div>
-      </aside>
+      )}
 
       {/* Topbar Mobile */}
       <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between border-b border-slate-200 bg-slate-900 px-4 text-white lg:hidden">
@@ -263,8 +365,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             <ArrowLeftRight className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <p className="truncate text-sm font-bold leading-tight">
-              Transferências
+            <p className="truncate text-xs font-bold leading-tight">
+              Transferência • CP Korinthos
             </p>
             <p className="truncate text-[11px] font-medium text-emerald-300">
               {badgeText}
@@ -283,9 +385,11 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* Conteúdo Principal */}
       <main
-        className={`flex-1 lg:pl-64 ${isPrintRoute ? "" : "pb-24 lg:pb-8"}`}
+        className={`flex-1 transition-all ${
+          sidebarHidden ? "lg:pl-0" : "lg:pl-60"
+        } ${isPrintRoute ? "" : "pb-24 lg:pb-8"}`}
       >
-        <div className="mx-auto w-full max-w-7xl px-3 py-4 sm:px-6 sm:py-6">
+        <div className="mx-auto w-full max-w-7xl px-3 py-4 sm:px-6 sm:py-5">
           {children}
         </div>
       </main>
